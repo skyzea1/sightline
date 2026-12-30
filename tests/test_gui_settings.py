@@ -943,3 +943,28 @@ def test_v200_rebrand_clean_and_legacy_migration(tmp_path, monkeypatch):
             if leftover_re.search(txt):
                 bad.append(rel)
     assert bad == [], f"Unexpected legacy ZeroDive references in: {bad}"
+
+
+def test_v201_structured_tooltips_format():
+    from pathlib import Path
+    from sightline.panel import Panel
+
+    title, rows = Panel._parse_tip(
+        "Mouse cursor:\n"
+        "Keep mine: Acts in the background without stealing your mouse.\n"
+        "Normal: Visibly moves your mouse cursor."
+    )
+    assert title == "Mouse cursor:"
+    assert rows == [
+        ("Keep mine:", "Acts in the background without stealing your mouse."),
+        ("Normal:", "Visibly moves your mouse cursor."),
+    ]
+    # Verify every info= tooltip in panel.py uses the structured multi-line Title:\nKey: Value format
+    src = (Path(__file__).resolve().parents[1] / "sightline" / "panel.py").read_text(encoding="utf-8")
+    import re
+    infos = re.findall(r'info=f?"([^"]+)"', src)
+    assert len(infos) >= 18
+    for raw in infos:
+        parsed_title, parsed_rows = Panel._parse_tip(raw.replace("\\n", "\n"))
+        assert parsed_title.endswith(":"), f"Missing title in tooltip: {raw[:60]}"
+        assert len(parsed_rows) >= 2 and all(k.endswith(":") and v for k, v in parsed_rows), f"Unstructured tooltip: {raw[:80]}"

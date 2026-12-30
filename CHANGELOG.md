@@ -2,6 +2,11 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.1] - 2026-12-30
+
+### UI/UX Improvements
+- **Structured, Plain-Language Settings Tooltips:** Redesigned all 18 `ⓘ` info tooltips in **Settings → Advanced & API settings**, **Prompt settings**, and **Local models** into clean `Title:` + per-option `Label: explanation` cards with bold headers, highlighted option labels, native rounded popups, and clear everyday wording.
+
 ## [v2.0.0] - 2026-12-30
 
 ### New Features

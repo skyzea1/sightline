@@ -257,18 +257,54 @@ class Panel:
         c.tag_bind(tag, "<Leave>", lambda _e: look(False))
         c.tag_bind(tag, "<ButtonRelease-1>", lambda _e: (c.configure(cursor=""), action()))
 
+    @staticmethod
+    def _parse_tip(text: str) -> tuple[str, list[tuple[str, str]]]:
+        """Parse structured 'Title:\nKey: description' tooltips into (title, [(key, desc), ...])."""
+        lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+        if not lines:
+            return "", []
+        title = ""
+        if len(lines) > 1 and lines[0].endswith(":"):
+            title, lines = lines[0], lines[1:]
+        rows: list[tuple[str, str]] = []
+        for ln in lines:
+            if ": " in ln:
+                k, v = ln.split(": ", 1)
+                rows.append((k.strip() + ":", v.strip()))
+            else:
+                rows.append(("", ln))
+        return title, rows
+
     def _show_tip(self, text: str, x: int, y: int) -> None:
         self._hide_tip()
         if not text:
             return
-        w = tk.Toplevel(self.app.root, bg="#262626")
+        bg, border, muted = "#242426", "#4a4a50", "#d4d6dc"
+        w = tk.Toplevel(self.app.root, bg=bg)
         w.overrideredirect(True)
         w.attributes("-topmost", True)
-        frame = tk.Frame(w, bg="#262626", highlightbackground="#7a7a7a", highlightthickness=1)
+        frame = tk.Frame(w, bg=bg, highlightbackground=border, highlightthickness=1, padx=self.px(11), pady=self.px(8))
         frame.pack()
-        tk.Label(frame, text=text, bg="#262626", fg=INK, font=self.fonts["small"], justify="left",
-                 wraplength=self.px(260), padx=self.px(9), pady=self.px(6)).pack()
+        title, rows = self._parse_tip(text)
+        if title:
+            tk.Label(frame, text=title, bg=bg, fg=INK, font=self.fonts["bold"], anchor="w", justify="left").pack(fill="x", pady=(0, self.px(4)))
+            tk.Frame(frame, bg="#38383d", height=1).pack(fill="x", pady=(0, self.px(5)))
+        wrap = self.px(300)
+        for idx, (k, v) in enumerate(rows):
+            pad_b = self.px(4) if idx < len(rows) - 1 else 0
+            if k:
+                row_f = tk.Frame(frame, bg=bg)
+                row_f.pack(fill="x", anchor="w", pady=(0, pad_b))
+                tk.Label(row_f, text=f"{k} ", bg=bg, fg=BLUE, font=self.fonts["small"], anchor="nw", justify="left").pack(side="left", anchor="nw")
+                tk.Label(row_f, text=v, bg=bg, fg=muted, font=self.fonts["small"], anchor="nw", justify="left", wraplength=wrap).pack(side="left", fill="x", expand=True)
+            else:
+                tk.Label(frame, text=v, bg=bg, fg=muted, font=self.fonts["small"], anchor="w", justify="left", wraplength=wrap).pack(fill="x", pady=(0, pad_b))
         w.update_idletasks()
+        if hasattr(desktop, "round_popup"):
+            try:
+                desktop.round_popup(w)
+            except Exception:
+                pass
         tw, th = w.winfo_reqwidth(), w.winfo_reqheight()
         sx, sy, sr, sb = desktop.monitor_rect(x, y)
         px_x = min(max(x + self.px(12), sx + self.px(6)), max(sx + self.px(6), sr - tw - self.px(6)))
@@ -532,46 +568,46 @@ class Panel:
         disp_max, _, is_auto = cache.resolve_memory_limit(m_ctx, mem)
         mem_disp = f"Auto ({cache._fmt_tok(disp_max)})" if is_auto else mem_labels.get(mem, f"{int(mem)//1000}k tokens" if mem.isdigit() and int(mem) >= 1000 else f"{mem} tokens")
         y = self._row(c, y, "adv-vision", "Vision screenshots", lambda: self._cycle_env("SIGHTLINE_VISION", ("auto", "always", "never"), "auto"), vision_labels.get(vis, vis),
-                      info="Click to cycle: When needed (default, only sends screenshots when controls aren't enough), Always (every step, higher API cost), or Never (text UI controls only).")
+                      info="Vision screenshots:\nWhen needed: Only sends screenshots when Sightline cannot read a button or page (saves cost).\nAlways: Sends a screenshot on every step (higher accuracy, uses more tokens).\nNever: Reads screen text and buttons only, without sending screenshots.")
         has_custom = bool(models.load_custom_prompt() or models.load_system_override())
         prm_disp = prompt_labels.get(prm, prm) + (" + Custom" if has_custom else "")
         y = self._row(c, y, "adv-prompt", "Instruction prompt", self.prompt_settings, prm_disp, mark=NEXT,
-                      info="Click to choose Auto / Short / Full instructions, view the built-in system prompt, or write your own custom instructions.")
+                      info="Instruction prompt:\nAuto: Picks short or full instructions based on your model's size.\nShort / Full: Force compact or detailed instructions for every model.\nCustom rules: View the built-in prompt or add your own personal instructions.")
         y = self._row(c, y, "adv-memory", "Chat memory", self.custom_memory, mem_disp, mark=NEXT,
-                      info="Click to choose a preset or type any custom token budget (e.g. 64000, 200000, 450000). Lower values reduce API cost and RAM.")
+                      info="Chat memory:\nAuto: Automatically matches your chosen model's full context limit.\nPresets / Custom: Set a manual token limit (e.g. 64k, 128k, 200k) to control API cost.\nCompaction: Summarizes older turns automatically once memory reaches 80% full.")
         y = self._row(c, y, "adv-backups", "Free fallback models", lambda: self._toggle_env("SIGHTLINE_BACKUPS"), "On" if CONFIG.get("SIGHTLINE_BACKUPS") == "1" else "Off",
-                      info="Click to toggle On/Off. When a free OpenRouter model is rate-limited, automatically falls back to free Google Gemma models.")
+                      info="Free fallback models:\nOn: If a free OpenRouter model is busy, automatically switches to free Google Gemma backups.\nOff: Only uses the exact model you selected.")
         y = self._row(c, y, "adv-adaptive", "Adaptive vision FPS", lambda: self._toggle_env("SIGHTLINE_ADAPTIVE_FPS"), "On" if CONFIG.get("SIGHTLINE_ADAPTIVE_FPS") == "1" else "Off",
-                      info="Click to toggle On/Off. Experimental: sends up to 3 changed window images per second during actions. Faster reactions, higher API token cost.")
+                      info="Adaptive vision FPS:\nOn: Sends live screen updates up to 3 times per second during fast tasks (uses more tokens).\nOff: Only checks the screen between steps (recommended for everyday use).")
         y = self._row(c, y, "adv-idle", "Idle screen sampling", lambda: self._toggle_env("SIGHTLINE_IDLE_FPS"), "On" if CONFIG.get("SIGHTLINE_IDLE_FPS") == "1" else "Off",
-                      info="Click to toggle On/Off. Samples the foreground window locally at 3 FPS while idle (kept in RAM only, never uploaded). Leave Off to save CPU/RAM.")
+                      info="Idle screen sampling:\nOn: Watches the active window locally while idle so visual reactions start faster.\nOff: Saves CPU and RAM when you are not running a task (recommended).\nPrivacy: Idle frames stay in memory only and are never uploaded.")
         y = self._row(c, y, "adv-syskeys", f"Use {PC} system keys", lambda: self._toggle_env("SIGHTLINE_USE_SYSTEM_KEYS"), "On" if CONFIG.get("SIGHTLINE_USE_SYSTEM_KEYS") == "1" else "Off",
-                      info=f"Click to toggle On/Off. Lets Sightline read API keys already stored in {PC} environment variables (default Off for privacy).")
+                      info=f"System environment keys:\nOn: Lets Sightline read API keys already saved in your {PC} environment variables.\nOff: Only uses keys you enter directly inside Sightline (recommended for privacy).")
         y = self._row(c, y, "adv-custom-url", "Custom endpoint URL", self.custom_url, "Saved" if CONFIG.get("SIGHTLINE_BASE_URL") else "Not set", mark=NEXT,
-                      info="Click to edit or clear SIGHTLINE_BASE_URL for any custom OpenAI-compatible API server (e.g. https://host/v1).")
+                      info="Custom endpoint URL:\nPurpose: Connect Sightline to any custom OpenAI-compatible server (e.g. https://host/v1).\nUsage: Click to set, edit, or clear your custom server address.")
         y = self._row(c, y, "adv-custom-key", "Custom endpoint API key", self.custom_key, "Saved" if CONFIG.get("SIGHTLINE_API_KEY") else "Not set", mark=NEXT,
-                      info="Click to set or clear SIGHTLINE_API_KEY (Bearer token) used with your custom endpoint URL.")
+                      info="Custom endpoint API key:\nPurpose: Key used to sign in to your custom server URL.\nSecurity: Stored encrypted on your PC, never in plain text.")
         cm_labels = {"clean": "Clean (OpenAI)", "auto": "Auto", "anthropic": "Anthropic", "fireworks": "Fireworks"}
         cm = cache.active_custom_cache_mode(CONFIG)
         y = self._row(c, y, "adv-custom-cache", "Custom cache mode", lambda: self._cycle_env("SIGHTLINE_CACHE_MODE", ("clean", "auto", "anthropic", "fireworks"), "clean"), cm_labels.get(cm, cm),
-                      info="Cache hint mode for Custom / Other-address endpoints. Default Clean avoids 400 errors on Ollama, LM Studio, vLLM, and LiteLLM.")
+                      info="Custom cache mode:\nClean: Standard request with no extra headers (safest for Ollama, LM Studio, vLLM, and relays).\nAuto: Detects the provider automatically from the URL.\nAnthropic / Fireworks: Sends vendor-specific prompt caching hints for compatible relays.")
         st = self.app.local_model_status()
         tot_mb = (st["stt_disk"] + st["tts_disk"]) / (1024 * 1024)
         in_ram = sum([st["stt_loaded"], st["tts_loaded"]])
         loc_disp = f"{in_ram} in RAM" if in_ram else (f"{tot_mb:.0f} MB on disk" if tot_mb >= 1 else "Not downloaded")
         y = self._row(c, y, "adv-local", "Local models (STT & TTS)", self.local_models, loc_disp, mark=NEXT,
-                      info="Inspect RAM & disk usage of local Moonshine STT and Kokoro TTS models, unload them from RAM immediately, or delete them from disk.")
+                      info="Local AI models:\nOverview: View memory and disk usage for offline speech-to-text and voice models.\nUnload: Free RAM right away without deleting downloaded files.\nDelete: Remove local model files from disk completely.")
         cur_labels = {"keep": "Keep mine (UIA + snap)", "snap": "Snap-back only", "glide": "Normal (glide)"}
         cur = CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep")
         y = self._row(c, y, "adv-cursor", "Mouse cursor", lambda: self._cycle_env("SIGHTLINE_CURSOR_MODE", ("keep", "snap", "glide"), "keep"), cur_labels.get(cur, cur),
-                      info="Keep mine (default): clicks native buttons/tabs/checkboxes via UI Automation without moving your mouse, and snaps your cursor right back after visual clicks. Snap-back only: skips UIA invoke. Normal: visible animated glide.")
+                      info="Mouse cursor:\nKeep mine: Clicks and types in the background without stealing your mouse, and snaps your pointer back if a visual click is needed.\nSnap-back only: Always clicks visually, then returns your mouse right away.\nNormal: Visibly moves your mouse cursor across the screen to click.")
         ghost_on = CONFIG.get("SIGHTLINE_GHOST_CURSOR", "1") != "0"
         y = self._row(c, y, "adv-ghost", "Show virtual cursor in UIA mode", lambda: (models.save_env("SIGHTLINE_GHOST_CURSOR", "0" if ghost_on else "1"), self.advanced()), "On" if ghost_on else "Off",
-                      info="Shows a non-blocking, click-through glowing ghost cursor + ripple where Sightline clicks or types in background UIA mode, without moving your real mouse.")
+                      info="Virtual ghost cursor:\nOn: Shows a glowing ghost pointer and ripple where Sightline clicks or types in the background without touching your mouse.\nOff: Runs silently in the background with no cursor animation.")
         y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
-                      info="Click to toggle On/Off. Shows compact turns/steps, tok/s, token usage, cache hit %, and context usage ring at the bottom of the card.")
+                      info="Session stats bar:\nOn: Shows turns, speed (tok/s), token usage, cache hit %, and context used at the bottom of the card.\nOff: Hides the bottom stats bar for a cleaner look.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),
-                      info="Opens the folder where Sightline saves your settings (.env, window.json), logs, and local speech/voice models.")
+                      info="Sightline data folder:\nSettings: Stores your preferences, window layout, and encrypted API key vault.\nHistory & Models: Stores saved chats, logs, and optional offline speech/voice models.")
         self._end(head, y, 600)
 
     def custom_memory(self, problem: str = "") -> None:
@@ -633,7 +669,7 @@ class Panel:
         has_over = bool(models.load_system_override())
         edit_sub = ("Custom instructions active" if has_extra else "No custom instructions yet") + (" · System override active" if has_over else "")
         y = self._row(c, y, "prm-edit", "View & edit instructions", self._open_prompt_editor, mark=NEXT, under=edit_sub,
-                      info="Opens an editor window where you can read the built-in system prompt, append your own custom rules, or override the full prompt.")
+                      info="Prompt editor:\nBuilt-in: Read the default instructions Sightline follows.\nCustom rules: Add extra rules that always apply to your tasks.\nOverride: Replace the full system prompt if you want complete control.")
         if has_extra or has_over:
             y = self._row(c, y, "prm-reset", "Reset custom instructions",
                           lambda: (models.save_custom_prompt(""), models.save_system_override(""), self.prompt_settings()),
@@ -751,7 +787,7 @@ class Panel:
         y = self._row(c, y, "lm-stt-unload", "Moonshine Tiny (Local STT)",
                       lambda: (self.app.unload_local_model("stt"), self.local_models("Unloaded Moonshine STT from RAM.")),
                       "Unload RAM" if st["stt_loaded"] else "Idle", under=stt_state,
-                      info="Local on-PC speech recognition (~28 MB on disk). Automatically unloads from RAM when you switch Transcription to an API provider.")
+                      info="Moonshine Tiny (Offline Speech-to-Text):\nSize: About 28 MB on disk; runs 100% on your PC with no API key.\nMemory: Automatically unloads from RAM when you switch Transcription to a cloud API.")
         if st["stt_disk"]:
             y = self._row(c, y, "lm-stt-del", "Delete Moonshine files from disk",
                           lambda: self.local_models(f"Deleted {self.app.delete_local_model('stt') / (1024*1024):.1f} MB (Moonshine STT)."),
@@ -759,7 +795,7 @@ class Panel:
         y = self._row(c, y, "lm-tts-unload", "Kokoro (Local TTS voice)",
                       lambda: (self.app.unload_local_model("tts"), self.local_models("Unloaded Kokoro TTS from RAM.")),
                       "Unload RAM" if st["tts_loaded"] else "Idle", under=tts_state,
-                      info="Local neural voices (~110 MB on disk). Automatically unloads from RAM when you switch Voice to Built-in or a Cloud TTS voice.")
+                      info="Kokoro (Offline Neural Voices):\nSize: About 110 MB on disk; natural voices running 100% on your PC.\nMemory: Automatically unloads from RAM when you switch Voice to Built-in or a cloud voice.")
         if st["tts_disk"]:
             y = self._row(c, y, "lm-tts-del", "Delete Kokoro files from disk",
                           lambda: self.local_models(f"Deleted {self.app.delete_local_model('tts') / (1024*1024):.1f} MB (Kokoro TTS)."),
