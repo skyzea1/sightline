@@ -1189,6 +1189,7 @@ def test_v206_silent_updater_onedir_and_fast_startup(tmp_path, monkeypatch):
     assert kw_port.get("creationflags") == 0x08000000  # CREATE_NO_WINDOW only (no DETACHED_PROCESS)
 
     # 5. Source checks: no timeout /t in updater.py, onedir + WizardSilent in Sightline.iss, lazy imports in __main__.py
+    from pathlib import Path
     upd_src = Path("sightline/updater.py").read_text(encoding="utf-8")
     assert "timeout /t" not in upd_src
     iss_src = Path("installer/Sightline.iss").read_text(encoding="utf-8")
