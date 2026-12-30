@@ -325,6 +325,7 @@ def test_no_undefined_globals_in_core_modules():
 
 def test_updater_versioned_portable_asset(tmp_path, monkeypatch):
     import hashlib
+    from pathlib import Path
     from sightline import updater
 
     class _FakeResp:
