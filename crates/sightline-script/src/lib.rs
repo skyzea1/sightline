@@ -95,7 +95,7 @@ enum Token{Word(String),Quoted(String),Id(u32),Point(f64,f64)}
 use Token::*;
 
 fn lex(rest:&str)->Result<Vec<Token>>{
-    re!(r#""((?:[^"\\]|\\.)*)"|#([0-9]+)|(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)|(=+|[^\s"#=]+|\S)"#)
+    re!(r##""((?:[^"\\]|\\.)*)"|#([0-9]+)|(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)|(=+|[^\s"#=]+|\S)"##)
         .captures_iter(rest).map(|c|Ok(if let Some(q)=c.get(1){Quoted(unescape(q.as_str()))}
         else if let Some(i)=c.get(2){Id(i.as_str().parse()?)}
         else if c.get(3).is_some(){Point(c[3].parse()?,c[4].parse()?)}
@@ -176,8 +176,8 @@ fn colour(w:&str)->Option<&str>{
 }
 
 fn key(k:&str)->bool{
-    (k.len()==1&&k.is_ascii())||re!(r"^f([1-9]|1[0-9]|2[0-4])$").is_match(k)
-    || matches!(k,"ctrl"|"control"|"alt"|"shift"|"win"|"windows"|"meta"|"esc"|"escape"|"tab"|"space"|"spacebar"|"enter"|"return"|"backspace"|"delete"|"del"|"insert"|"home"|"end"|"pageup"|"pagedown"|"pgup"|"pgdn"|"left"|"right"|"up"|"down"|"plus"|"minus"|"comma"|"period"|"capslock"|"printscreen"|"pause"|"numlock"|"slash"|"backslash")
+    (k.len()==1&&k.as_bytes()[0].is_ascii_alphanumeric())||re!(r"^f([1-9]|1[0-9]|2[0-4])$").is_match(k)
+    || matches!(k,"enter"|"return"|"tab"|"esc"|"escape"|"space"|"backspace"|"delete"|"del"|"insert"|"home"|"end"|"pageup"|"pagedown"|"up"|"down"|"left"|"right"|"ctrl"|"control"|"shift"|"alt"|"win"|"windows"|"menu"|"capslock"|"printscreen"|"volumeup"|"volumedown"|"mute"|"playpause"|"nexttrack"|"prevtrack"|";"|"="|"plus"|","|"-"|"minus"|"."|"/"|"`"|"["|"\\"|"]"|"'")
 }
 
 fn wait(a:&mut Action,s:&str,q:&[String],count:Option<u32>){

@@ -31,11 +31,12 @@ jobs:
           restore-keys: rust-windows-x64-
       - name: Show formatting changes and dependency resolution for review
         run: |
-          cargo generate-lockfile
+          cargo metadata --format-version 1 --no-deps | Out-Null
           cargo fmt --all
-          python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines()+['Cargo.lock']; [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith(('.rs','.lock'))]"
+          python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines(); [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith(('.rs','.lock'))]"
       - run: cargo test --workspace
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
   python:
     runs-on: windows-latest
