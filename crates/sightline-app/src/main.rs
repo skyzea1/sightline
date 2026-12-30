@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod catalog;
 mod menu;
 mod telemetry;
 mod ui_test;
@@ -75,6 +76,23 @@ fn style(window: &Window, r: f32, quiet: bool) {
         }
     }
 }
+// Winit creates native windows lazily. Mirror this check in the isolated UI test.
+fn maintain_frames(bar: &Bar, card: &Card, pop: &Popover) -> Result<()> {
+    for (window, radius, quiet) in [
+        (bar.window(), 0., bar.get_busy()),
+        (card.window(), 14., true),
+        (pop.window(), 12., true),
+    ] {
+        if window.is_visible() {
+            let id = handle(window);
+            if id != 0 && frameless_window_style(id, quiet)? {
+                style(window, radius, quiet);
+            }
+        }
+    }
+    Ok(())
+}
+
 enum Pending {
     Step(mpsc::Sender<bool>),
     Install(sightline_updater::Update),
@@ -104,6 +122,10 @@ struct App {
     chat: Chat,
     history: Vec<Chat>,
     models: Vec<sightline_net::Model>,
+    stt_provider: String,
+    transcribers: Vec<(String, String)>,
+    voices: Vec<(String, String, String)>,
+    discovery: u64,
     pending: Option<Pending>,
     editing: Option<String>,
     visible: bool,
@@ -134,7 +156,9 @@ impl App {
         self.bar.set_secret(sightline_secrets::is_secret_key(key));
         self.editing = Some(key.into());
         self.bar.set_prompt(match key {
-            "instructions" => std::fs::read_to_string(self.root.join("custom_prompt.txt"))
+            "model" => menu::choice(&self.win).split_once(':').map_or("", |(_, id)| id).into(),
+            "instructions" => std::fs::read_to_string(self.root.join("custom_instructions.txt"))
+                .or_else(|_| std::fs::read_to_string(self.root.join("custom_prompt.txt")))
                 .unwrap_or_default()
                 .into(),
             _ if self.bar.get_secret() => "".into(),
@@ -255,7 +279,7 @@ impl App {
             }
             Some(Pending::Delete) if allow => self.send(Work::Delete),
             Some(Pending::Reset) if allow => {
-                atomic_write(&self.root.join("custom_prompt.txt"), b"")?
+                atomic_write(&self.root.join("custom_instructions.txt"), b"")?
             }
             _ => {}
         }
@@ -308,6 +332,9 @@ impl App {
                 self.respond(false)?;
                 self.busy("Stopping…");
             }
+            "back" | "escape" if self.page == "Thinking effort" => self.menu("Model"),
+            "back" | "escape" if self.page == "Transcription Model" => self.menu("Transcription"),
+            "back" | "escape" if matches!(self.page.as_str(), "API keys" | "Chat memory" | "Local models" | "Mouse cursor" | "Instruction prompt") => self.menu("Advanced & API settings"),
             "back" | "escape" => {
                 if matches!(self.page.as_str(), "Chat" | "Settings") {
                     self.hide_card()
@@ -346,7 +373,7 @@ impl App {
         if let Some(k) = self.editing.take() {
             match k.as_str() {
                 "instructions" => {
-                    atomic_write(&self.root.join("custom_prompt.txt"), text.as_bytes())?;
+                    atomic_write(&self.root.join("custom_instructions.txt"), text.as_bytes())?;
                     self.changed()?;
                 }
                 "model" => {
@@ -366,10 +393,15 @@ impl App {
                 }
                 _ => self.set(&k, &text)?,
             }
-            self.menu("Settings");
+            match self.page.as_str() {
+                "Transcription" => self.open_transcribers(),
+                "Provider" => self.open_models(),
+                "Voice" => self.open_voices(),
+                _ => self.menu("Settings"),
+            }
         } else if !text.trim().is_empty() && !self.bar.get_busy() {
             self.bridge.stop.store(false, Ordering::Release);
-            if self.page != "Chat" || !self.opened {
+            if (self.page != "Chat" || !self.opened) && self.win["subtitles"] != false {
                 self.menu("Chat");
             }
             self.busy("Thinking · Shift+Esc");
@@ -382,7 +414,7 @@ impl App {
         match u {
             Update::State(s) => self.busy(&s),
             Update::Line(role, s) => {
-                if !self.opened || self.page != "Chat" {
+                if (!self.opened || self.page != "Chat") && (self.win["subtitles"] != false || role == "bad") {
                     self.menu("Chat");
                 }
                 self.line(&role, &s);
@@ -396,7 +428,7 @@ impl App {
                 self.busy("");
                 self.chat = c;
                 self.stats();
-                if self.bar.get_speaker()
+                if (self.bar.get_speaker() || self.win["screen_reader"] == true)
                     && let Some(t) = self.chat.turns.last()
                     && t.status == "done"
                     && !t.answer.is_empty()
@@ -421,10 +453,10 @@ impl App {
                 Pending::Install(u),
             ),
             Update::Progress(n) => self.card.set_progress(n),
-            Update::Models(m) => {
-                self.models = m;
-                self.menu("Model");
+            Update::Catalog(generation, list) if generation == self.discovery && self.opened && self.editing.is_none() => {
+                self.apply_catalog(list);
             }
+            Update::Catalog(..) => {}
             Update::Exit => self.action("exit")?,
         }
         Ok(())
@@ -493,19 +525,7 @@ impl App {
             self.persist()?;
         }
         self.check_popup();
-        // winit can create or replace the HWND after show() or a DPI transition.
-        for (window, radius, quiet) in [
-            (self.bar.window(), 0., self.bar.get_busy()),
-            (self.card.window(), 14., true),
-            (self.pop.window(), 12., true),
-        ] {
-            if window.is_visible() {
-                let id = handle(window);
-                if id != 0 && frameless_window_style(id, quiet)? {
-                    style(window, radius, quiet);
-                }
-            }
-        }
+        maintain_frames(&self.bar, &self.card, &self.pop)?;
         let dims = (
             self.bar.window().size().height,
             self.card.window().size().width,
@@ -569,7 +589,7 @@ fn finish_startup(
     {
         win["brain"] = json!({"model":spec});
     }
-    card.set_wide(win["card_wide"].as_f64().unwrap_or(390.).clamp(330., 680.) as f32);
+    card.set_wide(win["card_wide"].as_f64().unwrap_or(330.).clamp(330., 680.) as f32);
     listen!(tx, card, on_action, |s| Input::Action(s.into()));
     listen!(tx, card, on_choose, |i| Input::Choose(i as usize));
     listen!(tx, card, on_resize_by, |x| Input::Resize(x));
@@ -589,6 +609,10 @@ fn finish_startup(
         page: String::new(),
         rows: vec![],
         models: vec![],
+        stt_provider: String::new(),
+        transcribers: vec![],
+        voices: vec![],
+        discovery: 0,
         chat: Chat::default(),
         history: vec![],
         pending: None,

@@ -5,6 +5,24 @@ use serde_json::{Value, json};
 use sightline_secrets::Settings;
 use std::sync::LazyLock;
 
+pub fn canonical(provider: &str) -> &str {
+    match provider {
+        "google" => "gemini",
+        "aai" => "assemblyai",
+        "sm" => "speechmatics",
+        "dg" => "deepgram",
+        "kimi" => "moonshot",
+        other => other,
+    }
+}
+
+pub fn model_title(title: &str) -> &str {
+    let title = title.split_once(": ").map_or(title, |(_, name)| name);
+    title.strip_prefix("accounts/fireworks/models/")
+        .or_else(|| title.strip_prefix("accounts/fireworks/routers/"))
+        .unwrap_or(title)
+}
+
 pub struct Provider {
     pub id: &'static str,
     pub url: &'static str,
@@ -99,6 +117,7 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn from_settings(s: &Settings, spec: &str) -> Result<Self> {
         let (name, model) = spec.split_once(':').unwrap_or((spec, ""));
+        let name = canonical(name);
         let p = PROVIDERS
             .iter()
             .find(|p| p.id == name)
@@ -221,6 +240,8 @@ pub fn switches(p: &str, effort: &str) -> Value {
         ("deepseek", _) => json!({"thinking":{"type":"enabled"},"reasoning_effort":effort}),
         ("openrouter", "none" | "") => json!({"reasoning":{"enabled":false}}),
         ("openrouter", _) => json!({"reasoning":{"effort":effort}}),
+        ("fireworks", "") => json!({"reasoning_effort":"none"}),
+        ("moonshot", "") => json!({"reasoning_effort":"low"}),
         ("anthropic", _) | (_, "") => json!({}),
         _ => json!({"reasoning_effort":effort}),
     }
@@ -236,23 +257,39 @@ pub struct Model {
 impl Model {
     pub fn from_row(p: &str, row: &Value) -> Option<Self> {
         let id = row["id"].as_str().or_else(|| row["model"].as_str())?;
-        let mut efforts: Vec<_> = row["supported_efforts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|e| EFFORTS.contains(e))
-            .map(str::to_owned)
-            .collect();
-        if efforts.is_empty() {
-            efforts = levels_of(p, id);
+        let id = id.strip_prefix("models/").unwrap_or(id);
+        static NOT_CHAT: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)embed|tts|whisper|audio|image|moderation|realtime|transcri|dall-e|sora|veo|imagen|live|rerank|guard|aqa|deep-research|antigravity|computer-use|robotics|lyria|nano-banana|morph-v3|relace-|:batch$").unwrap()
+        });
+        if id.is_empty() || p != "custom" && NOT_CHAT.is_match(id)
+            || p == "openrouter" && row["architecture"]["output_modalities"].as_array()
+                .is_some_and(|a| !a.iter().any(|v| v == "text"))
+        {
+            return None;
         }
+        let reasoning = &row["reasoning"];
+        let raw = reasoning.get("supported_efforts")
+            .or_else(|| row.get("supported_reasoning_efforts"))
+            .or_else(|| row.get("reasoning_efforts"))
+            .or_else(|| row.get("supported_efforts"))
+            .or_else(|| row.get("supportedReasoningEfforts"));
+        let efforts = if let Some(levels) = raw.and_then(Value::as_array) {
+            EFFORTS.iter().copied().filter(|&level| {
+                levels.iter().any(|v| v == level || v["reasoningEffort"] == level)
+                    && (level != "none" || reasoning["mandatory"] != true)
+            }).map(String::from).collect()
+        } else if reasoning == false || row["supports_reasoning"] == false || row["supports_thinking"] == false {
+            vec![]
+        } else if p == "openrouter" {
+            EFFORTS.iter().copied().filter(|&level| raw.is_some() && (level != "none" || reasoning["mandatory"] != true)).map(String::from).collect()
+        } else {
+            levels_of(p, id)
+        };
+        let title = ["display_name", "displayName", "name"].iter()
+            .find_map(|k| row[*k].as_str().filter(|s| !s.is_empty())).unwrap_or(id);
         Some(Self {
             id: id.into(),
-            title: row["name"]
-                .as_str()
-                .unwrap_or(id.trim_start_matches("accounts/fireworks/models/"))
-                .into(),
+            title: model_title(title).into(),
             context: context(p, id, row),
             efforts,
         })

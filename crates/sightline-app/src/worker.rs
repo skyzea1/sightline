@@ -14,9 +14,22 @@ pub enum Update {
     Error(String),
     Progress(f32),
     NewVersion(sightline_updater::Update),
-    Models(Vec<sightline_net::Model>),
+    Catalog(u64, Catalog),
     Exit,
 }
+pub enum Query {
+    Models(String),
+    Speech(String),
+    Voices,
+}
+
+pub enum Catalog {
+    Models(Vec<sightline_net::Model>),
+    Speech(Vec<(String, String)>),
+    Voices(Vec<(String, String, String)>),
+    Failed,
+}
+
 pub enum Work {
     Task(String),
     Reset(Chat),
@@ -26,7 +39,7 @@ pub enum Work {
     Delete,
     Check,
     Install(sightline_updater::Update),
-    Discover,
+    Discover(u64, Query),
 }
 pub struct Bridge {
     pub send: Sender<Work>,
@@ -92,7 +105,7 @@ fn session(root: &Path, s: &Settings) -> Result<Session> {
 }
 
 fn key(s: &Settings, p: &str) -> Result<String> {
-    let k = format!("{}_API_KEY", p.to_uppercase());
+    let k = catalog::key_name(p);
     s.get(&k)
         .map(String::from)
         .or_else(|| {
@@ -103,6 +116,33 @@ fn key(s: &Settings, p: &str) -> Result<String> {
             }
         })
         .with_context(|| format!("Set {k} in Settings"))
+}
+
+fn context_limit(win: &Value) -> Option<u64> {
+    ["context", "context_length"].iter().find_map(|k| win["brain"][*k].as_u64().filter(|n| *n > 0))
+}
+
+fn discover(s: &Settings, query: Query) -> Result<Catalog> {
+    Ok(match query {
+        Query::Models(spec) => {
+            let ep = Endpoint::from_settings(s, &spec)?;
+            let models = Session::new(ep, "auto".into())?.models()?;
+            ensure!(!models.is_empty(), "empty model list");
+            Catalog::Models(models)
+        }
+        Query::Speech(p) => Catalog::Speech(sightline_voice::transcribers(&p, &key(s, &p)?)?),
+        Query::Voices => {
+            let mut voices = Vec::new();
+            for p in ["elevenlabs", "deepgram"] {
+                if let Ok(k) = key(s, p)
+                    && let Ok(found) = sightline_voice::voices(p, &k)
+                {
+                    voices.extend(found);
+                }
+            }
+            Catalog::Voices(voices)
+        }
+    })
 }
 
 pub fn start(root: PathBuf) -> Bridge {
@@ -117,7 +157,7 @@ pub fn start(root: PathBuf) -> Bridge {
         let mut models = sightline_voice::Models::default();
         let mut agent: Option<Agent> = None;
         let mut chat = Chat::default();
-        while let Ok(work) = rx.recv() {
+        while let Ok(work) = rx.recv() { 
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                     let s = Arc::new(Settings::open(&root)?);
@@ -129,21 +169,23 @@ pub fn start(root: PathBuf) -> Bridge {
                         Work::Task(task) => {
                             if agent.is_none() {
                                 let mut client = session(&root, &s)?;
-                                if let Ok(cached) = profile(&root)
-                                    && let Some(ctx) = cached["brain"]["context_length"].as_u64()
-                                {
+                                let win = profile(&root)?;
+                                if let Some(ctx) = context_limit(&win) {
                                     client.context = ctx;
                                 }
+                                client.vision = win["brain"]["vision"] != false && s.get("SIGHTLINE_VISION") != Some("never");
                                 let mut instructions = String::new();
-                                for file in [
-                                    "system_override.txt",
-                                    "instructions.txt",
-                                    "custom_prompt.txt",
+                                for names in [
+                                    &["system_prompt_override.txt", "system_override.txt"][..],
+                                    &["custom_instructions.txt", "instructions.txt", "custom_prompt.txt"][..],
                                 ] {
-                                    if let Ok(extra) = std::fs::read_to_string(root.join(file)) {
+                                    if let Some(extra) = names.iter().find_map(|file| std::fs::read_to_string(root.join(file)).ok()) {
                                         instructions.push_str(&extra);
                                         instructions.push('\n');
                                     }
+                                }
+                                if win["screen_reader"] == true {
+                                    instructions.push_str("Describe controls and results in words for a screen reader.\n");
                                 }
                                 agent = Some(Agent::new(
                                     client,
@@ -157,22 +199,19 @@ pub fn start(root: PathBuf) -> Bridge {
                             chat = agent.chat.clone();
                             ui.post(Update::Finished(chat.clone()));
                         }
-                        Work::Discover => ui.post(Update::Models(session(&root, &s)?.models()?)),
+                        Work::Discover(generation, query) => {
+                            let tx = ui.tx.clone();
+                            std::thread::spawn(move || {
+                                let result = discover(&s, query).unwrap_or(Catalog::Failed);
+                                let _ = tx.send(Update::Catalog(generation, result));
+                            });
+                        }
                         Work::Listen => {
-                            let spec = profile(&root)?["ears"]["model"]
-                                .as_str()
-                                .or_else(|| s.get("SIGHTLINE_STT"))
-                                .unwrap_or("pc:moonshine-tiny")
-                                .to_owned();
-                            let (p, model) = spec
-                                .split_once(':')
-                                .context("choose a transcription model")?;
+                            let win = profile(&root)?;
+                            let (p, model) = catalog::split(catalog::ears(&win, &s));
                             let mut vad = sightline_voice::Vad::load(&root)?;
                             ui.status("Listening · Shift+Esc");
-                            let timeout = profile(&root)?["mic_minutes"]
-                                .as_u64()
-                                .unwrap_or(1)
-                                .clamp(1, 30);
+                            let timeout = win["mic_minutes"].as_u64().unwrap_or(3).min(30);
                             let samples = sightline_voice::record(
                                 &mut vad,
                                 Duration::from_secs(timeout * 60),
@@ -188,8 +227,8 @@ pub fn start(root: PathBuf) -> Bridge {
                         }
                         Work::Speak(text) => {
                             let win = profile(&root)?;
-                            let spec = win["voice"].as_str().unwrap_or("system");
-                            let (p, id) = spec.split_once(':').unwrap_or(("pc", spec));
+                            let spec = win["voice"].as_str().filter(|s| !s.is_empty()).unwrap_or("af_heart");
+                            let (p, id) = catalog::split(spec);
                             if spec == "system" {
                                 sightline_voice::system_speech(&text)?;
                             } else {
@@ -240,4 +279,21 @@ pub fn start(root: PathBuf) -> Bridge {
         updates,
         stop,
     }
+}
+
+#[test]
+fn python_profile() {
+    let win = json!({"place":[-150,20],"card_wide":480,
+        "brain":{"model":"fireworks:accounts/fireworks/models/test","effort":"high","context":131072},
+        "ears":{"model":"assemblyai:universal-3-6-pro"},"voice":"aai:aai-carrie",
+        "speaker":true,"subtitles":false,"screen_reader":true,"mic_minutes":0});
+    let (provider, id) = catalog::split(win["voice"].as_str().unwrap());
+    assert_eq!(id, "aai-carrie");
+    assert_eq!(catalog::key_name(provider), "ASSEMBLYAI_API_KEY");
+    assert_eq!(catalog::key_name("sm"), "SPEECHMATICS_API_KEY");
+    assert_eq!(catalog::key_name("dg"), "DEEPGRAM_API_KEY");
+    assert_eq!(catalog::key_name("google"), "GEMINI_API_KEY");
+    assert_eq!(context_limit(&win), Some(131072));
+    assert_eq!(context_limit(&json!({"brain":{"context_length":65536}})), Some(65536));
+    assert_eq!(catalog::transcribers(provider)[0].0, "universal-3-6-pro");
 }

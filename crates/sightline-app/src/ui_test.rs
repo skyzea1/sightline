@@ -95,6 +95,14 @@ pub fn run(dir: PathBuf) -> Result<()> {
     pop.show()?;
     style(card.window(), 14., true);
     style(pop.window(), 12., true);
+    let frames = slint::Timer::default();
+    let (b, c, p) = (bar.clone_strong(), card.clone_strong(), pop.clone_strong());
+    let errors = dir.clone();
+    frames.start(slint::TimerMode::Repeated, Duration::from_millis(25), move || {
+        if let Err(e) = maintain_frames(&b, &c, &p) {
+            let _ = fs::write(errors.join("error.log"), e.to_string());
+        }
+    });
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::SingleShot,
@@ -108,6 +116,26 @@ pub fn run(dir: PathBuf) -> Result<()> {
                 snapshot(&dir, bar.window(), "bar")?;
                 snapshot(&dir, card.window(), "card")?;
                 snapshot(&dir, pop.window(), "pop")?;
+                let (tx, _rx) = mpsc::channel();
+                let profile = dir.join("profile");
+                fs::create_dir_all(&profile)?;
+                let settings = Settings::open(&profile)?;
+                let win = json!({"brain":{"model":"fireworks:accounts/fireworks/routers/my-router"},
+                    "ears":{"model":"assemblyai:universal-3-6-pro"},"voice":"aai:aai-carrie"});
+                let mut app = finish_startup(bar.clone_strong(), profile, settings, win, &tx)?;
+                app.menu("Settings");
+                ensure!(app.rows.len() == 17 && app.rows[16].label == "Close Sightline", "incomplete settings");
+                ensure!(app.rows[1].detail == "my-router" && app.rows[4].detail == "Carrie", "raw identifiers");
+                ensure!(app.rows.iter().all(|r| r.info.contains(":\n")), "missing settings help");
+                for width in [330., 680.] {
+                    app.card.set_wide(width);
+                    app.card.set_tall(menu::card_height(17, true, true));
+                    snapshot(&dir, app.card.window(), if width == 330. { "settings" } else { "wide" })?;
+                    ensure!(app.card.get_body_height() >= 544., "settings clipped: {}", app.card.get_body_height());
+                    ensure!((app.card.get_detail_limit() - (width - 18.) * 0.48).abs() < 1., "detail width");
+                }
+                app.menu("Advanced & API settings");
+                ensure!(app.rows.iter().all(|r| r.info.contains(":\n")), "missing advanced help");
                 Ok(())
             })();
             if let Err(e) = result {

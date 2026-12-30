@@ -68,6 +68,7 @@ impl Session {
             codex::models()?
         } else {
             self.auth(self.http.get(format!("{}/models", e.url)))
+                .timeout(Duration::from_secs(15))
                 .send()?
                 .error_for_status()?
                 .json()?
@@ -141,7 +142,15 @@ impl Session {
         } else {
             messages.insert(0, json!({"role":"system","content":system}));
             body["messages"] = json!(messages);
-            body["stream_options"] = json!({"include_usage":true});
+            if e.name != "custom" || e.mode != "clean" {
+                body["stream_options"] = json!({"include_usage":true});
+            }
+            if matches!(e.name.as_str(), "ollama" | "lmstudio") {
+                body["temperature"] = json!(0);
+            }
+            if e.name == "openrouter" {
+                body["provider"] = json!({"sort":"latency"});
+            }
             "chat/completions"
         };
         let hints = cache::cache_adapter(&e.name, &e.model, &e.mode, &self.id, &mut body);

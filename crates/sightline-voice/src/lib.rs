@@ -3,7 +3,7 @@
 mod cloud;
 mod local;
 use anyhow::{Context, Result, bail, ensure};
-pub use cloud::{synthesize, transcribe};
+pub use cloud::{synthesize, transcribe, transcribers, voices};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 pub use local::{Models, SILERO, Vad};
 use serde_json::{Value, json};
@@ -53,8 +53,8 @@ pub fn record(vad: &mut Vad, timeout: Duration, stopped: impl Fn() -> bool) -> R
     let mut quiet = 0;
     let mut phase = 0;
     let mut voiced = 0;
-    let deadline = std::time::Instant::now() + timeout;
-    while !stopped() && std::time::Instant::now() < deadline {
+    let started = std::time::Instant::now();
+    while !stopped() && (timeout.is_zero() || voiced > 0 || started.elapsed() < timeout) {
         let Ok(samples) = rx.recv_timeout(Duration::from_millis(100)) else {
             continue;
         };

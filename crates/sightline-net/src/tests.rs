@@ -218,3 +218,16 @@ fn retry_unsupported_image() -> Result<()> {
     server.join().unwrap();
     Ok(())
 }
+
+#[test]
+fn metadata_and_titles() {
+    let router = "accounts/fireworks/routers/fast";
+    let m = Model::from_row("fireworks", &json!({"id":router,"supported_reasoning_efforts":["high","none"]})).unwrap();
+    assert_eq!(m.id, router);
+    assert_eq!(m.title, "fast");
+    assert_eq!(m.efforts, ["none","high"]);
+    let m = Model::from_row("openrouter", &json!({"id":"a:b","reasoning":{"supported_efforts":null,"mandatory":true}})).unwrap();
+    assert!(m.efforts.contains(&"max".to_string()) && !m.efforts.contains(&"none".to_string()));
+    assert!(Model::from_row("gemini", &json!({"id":"models/gemini-4","supports_thinking":false})).unwrap().efforts.is_empty());
+    assert!(Model::from_row("openai", &json!({"id":"whisper-1"})).is_none());
+}

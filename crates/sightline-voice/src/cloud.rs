@@ -1,4 +1,5 @@
 use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::blocking::{
     Client,
     multipart::{Form, Part},
@@ -64,9 +65,85 @@ fn openrouter(model: &str, key: &str, samples: &[f32]) -> Result<String> {
     }
 }
 
+pub fn transcribers(provider: &str, key: &str) -> Result<Vec<(String, String)>> {
+    let url = match provider {
+        "openrouter" => "https://openrouter.ai/api/v1/models?output_modalities=transcription",
+        "groq" => "https://api.groq.com/openai/v1/models",
+        "openai" => "https://api.openai.com/v1/models",
+        "mistral" => "https://api.mistral.ai/v1/models",
+        _ => bail!("unknown speech provider"),
+    };
+    let rows: Value = client()?.get(url).bearer_auth(key).timeout(Duration::from_secs(15)).send()?.error_for_status()?.json()?;
+    Ok(rows["data"].as_array().context("missing speech models")?.iter().filter_map(|row| {
+        let id = row["id"].as_str()?;
+        if provider == "openrouter" {
+            if !row["architecture"]["output_modalities"].as_array()?.iter().any(|m| m == "transcription")
+                || id.contains("realtime") && !id.starts_with("inworld/") {
+                return None;
+            }
+        } else if !(id.contains("transcribe") || id.contains("whisper")) || id.contains("realtime") || id.contains("diarize") {
+            return None;
+        }
+        let name = row["name"].as_str().unwrap_or(id);
+        Some((id.into(), name.split_once(": ").map_or(name, |(_, n)| n).into()))
+    }).collect())
+}
+
+pub fn voices(provider: &str, key: &str) -> Result<Vec<(String, String, String)>> {
+    let http = client()?;
+    let (req, list, field, prefix, label) = match provider {
+        "elevenlabs" => (http.get("https://api.elevenlabs.io/v1/voices").header("xi-api-key", key), "voices", "voice_id", "elevenlabs", "ElevenLabs"),
+        "deepgram" => (http.get("https://api.deepgram.com/v1/models").header("Authorization", format!("Token {key}")), "tts", "canonical_name", "dg", "Deepgram Aura-2"),
+        _ => bail!("unknown voice provider"),
+    };
+    let rows: Value = req.timeout(Duration::from_secs(15)).send()?.error_for_status()?.json()?;
+    Ok(rows[list].as_array().context("missing voices")?.iter().filter_map(|row| {
+        let id = row[field].as_str()?;
+        if prefix == "dg" && !id.starts_with("aura-2-") {
+            return None;
+        }
+        let name = row["name"].as_str().unwrap_or(id);
+        Some((format!("{prefix}:{id}"), name.into(), label.into()))
+    }).collect())
+}
+
+fn assembly(http: &Client, model: &str, key: &str, bytes: Vec<u8>) -> Result<String> {
+    if model != "best" {
+        let file = Part::bytes(bytes.clone()).file_name("speech.wav").mime_str("audio/wav")?;
+        let res = http.post("https://sync.assemblyai.com/transcribe")
+            .header("authorization", key).header("X-AAI-Model", model)
+            .multipart(Form::new().part("file", file)).send()?;
+        if res.status().is_success() || matches!(res.status().as_u16(), 401 | 403) {
+            let data: Value = res.error_for_status()?.json()?;
+            return Ok(data["text"].as_str().context("missing transcript")?.trim().into());
+        }
+    }
+    let upload: Value = http.post("https://api.assemblyai.com/v2/upload")
+        .header("authorization", key).header("Content-Type", "application/octet-stream")
+        .body(bytes).send()?.error_for_status()?.json()?;
+    let mut body = json!({"audio_url":upload["upload_url"].as_str().context("missing audio URL")?});
+    if matches!(model, "universal-2" | "best") {
+        body["speech_model"] = json!(if model == "best" { "best" } else { "universal" });
+    }
+    let url = "https://api.assemblyai.com/v2/transcript";
+    let job: Value = http.post(url).header("authorization", key).json(&body).send()?.error_for_status()?.json()?;
+    let id = job["id"].as_str().context("missing transcription job")?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(30) {
+        let data: Value = http.get(format!("{url}/{id}")).header("authorization", key)
+            .timeout(Duration::from_secs(10)).send()?.error_for_status()?.json()?;
+        match data["status"].as_str() {
+            Some("completed") => return Ok(data["text"].as_str().context("missing transcript")?.trim().into()),
+            Some("error") => bail!("AssemblyAI transcription failed"),
+            _ => std::thread::sleep(Duration::from_millis(400)),
+        }
+    }
+    bail!("AssemblyAI transcription timed out")
+}
+
 pub fn transcribe(provider: &str, model: &str, key: &str, samples: &[f32]) -> Result<String> {
     ensure!(samples.iter().any(|x| x.abs() > 0.0001), "no speech");
-    if provider == "openrouter" {
+    if provider == "openrouter" && model.starts_with("inworld/") && model.contains("realtime") {
         return openrouter(model, key, samples);
     }
     let http = client()?;
@@ -91,11 +168,10 @@ pub fn transcribe(provider: &str, model: &str, key: &str, samples: &[f32]) -> Re
                         .part("file", part()?),
                 )
         }
-        "assemblyai" => http
-            .post("https://sync.assemblyai.com/transcribe")
-            .header("authorization", key)
-            .header("X-AAI-Model", model)
-            .multipart(Form::new().part("file", part()?)),
+        "assemblyai" => return assembly(&http, model, key, bytes),
+        "openrouter" => http.post("https://openrouter.ai/api/v1/audio/transcriptions")
+            .bearer_auth(key).json(&json!({"model":model,"language":"en",
+                "input_audio":{"data":STANDARD.encode(&bytes),"format":"wav"}})),
         "deepgram" => http
             .post("https://api.deepgram.com/v1/listen")
             .query(&[("model", model), ("smart_format", "true")])
@@ -198,7 +274,8 @@ fn decode(bytes: &[u8], fallback: u32) -> Result<(Vec<f32>, u32)> {
             let size = u32::from_le_bytes(head[4..8].try_into()?) as usize;
             pos += 8;
             if &head[..4] == b"data" {
-                break (&bytes[pos..(pos + size).min(bytes.len())], rate, channels);
+                let end = if size == 0 { bytes.len() } else { (pos + size).min(bytes.len()) };
+                break (&bytes[pos..end], rate, channels);
             }
             if &head[..4] == b"fmt " {
                 let fmt = bytes.get(pos..pos + 16).context("invalid WAV format")?;
@@ -212,13 +289,9 @@ fn decode(bytes: &[u8], fallback: u32) -> Result<(Vec<f32>, u32)> {
         (bytes, fallback, 1)
     };
     ensure!(channels > 0 && rate > 0, "invalid audio");
-    let samples = data
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .step_by(channels)
-        .map(|b| i16::from_le_bytes(*b) as f32 / 32768.)
-        .collect();
+    let samples = data.chunks_exact(2 * channels).map(|frame| {
+        frame.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.).sum::<f32>() / channels as f32
+    }).collect();
     Ok((samples, rate))
 }
 
