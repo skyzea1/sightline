@@ -131,27 +131,51 @@ def download_and_verify(info: ReleaseInfo, target_exe: Path, progress=None, repo
         raise
 
 
+_PYI_ENV_KEYS = (
+    "_MEIPASS", "_MEIPASS2", "_PYI_ARCHIVE_FILE", "_PYI_APPLICATION_HOME_DIR",
+    "_PYI_PARENT_PROCESS_LEVEL", "_PYI_SPLASH_IPC", "TCL_LIBRARY", "TK_LIBRARY",
+)
+
+
+def _clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """Return an environment stripped of PyInstaller onefile temp variables so the restarted .exe extracts fresh."""
+    env = dict(os.environ if base is None else base)
+    mei = str(getattr(sys, "_MEIPASS", "") or "").lower()
+    for k in list(env):
+        if k.upper() in _PYI_ENV_KEYS or k.upper().startswith("_PYI_"):
+            env.pop(k, None)
+    for path_key in ("PATH", "Path"):
+        if path_key in env:
+            parts = env[path_key].split(os.pathsep)
+            kept = [p for p in parts if not (mei and p.lower().startswith(mei)) and "_mei" not in Path(p).name.lower()]
+            env[path_key] = os.pathsep.join(kept)
+    return env
+
+
 def apply_and_restart(staged: Path, target_exe: Path) -> None:
-    """Spawn a tiny detached helper script that waits for exit, swaps ZeroDive.exe, and restarts it."""
+    """Spawn a tiny detached helper script that waits for exit, swaps ZeroDive.exe, and restarts it cleanly."""
     if sys.platform != "win32":
         raise RuntimeError("Self-update restart is supported on Windows standalone builds only.")
     bat = Path(tempfile.gettempdir()) / f"zerodive_update_{os.getpid()}.cmd"
     src = str(staged.resolve()).replace("%", "%%")
     dst = str(target_exe.resolve()).replace("%", "%%")
+    clears = "".join(f'set "{k}="\r\n' for k in _PYI_ENV_KEYS)
     bat.write_text(
         "@echo off\r\n"
         "setlocal\r\n"
-        f'set "SRC={src}"\r\n'
-        f'set "DST={dst}"\r\n'
-        "for /L %%i in (1,1,45) do (\r\n"
-        '  move /Y "%SRC%" "%DST%" >nul 2>&1\r\n'
-        '  if not exist "%SRC%" goto launch\r\n'
-        "  timeout /t 1 /nobreak >nul\r\n"
-        ")\r\n"
-        ":launch\r\n"
-        'start "" "%DST%"\r\n'
-        'del "%~f0" >nul 2>&1\r\n',
+        + clears
+        + f'set "SRC={src}"\r\n'
+        + f'set "DST={dst}"\r\n'
+        + "for /L %%i in (1,1,45) do (\r\n"
+        + '  move /Y "%SRC%" "%DST%" >nul 2>&1\r\n'
+        + '  if not exist "%SRC%" goto launch\r\n'
+        + "  timeout /t 1 /nobreak >nul\r\n"
+        + ")\r\n"
+        + ":launch\r\n"
+        + "timeout /t 1 /nobreak >nul\r\n"
+        + 'start "" "%DST%"\r\n'
+        + 'del "%~f0" >nul 2>&1\r\n',
         encoding="utf-8",
     )
     flags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
-    subprocess.Popen(["cmd.exe", "/c", str(bat)], creationflags=flags, close_fds=True)
+    subprocess.Popen(["cmd.exe", "/c", str(bat)], env=_clean_env(), creationflags=flags, close_fds=True)

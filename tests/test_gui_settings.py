@@ -98,3 +98,25 @@ def test_fireworks_levels_official():
     assert models.levels_of("fireworks", "accounts/fireworks/models/deepseek-v4") == ["none", "low", "medium", "high", "xhigh", "max"]
     assert models.PROVIDERS["fireworks"].extra == {"reasoning_effort": "none"}
     assert look.INFO in look._APPLE
+
+
+def test_updater_clean_env():
+    import os
+    from zerodive import updater
+
+    dirty = {
+        "_MEIPASS2": r"C:\Temp\_MEI000026e82",
+        "_PYI_ARCHIVE_FILE": r"C:\ZeroDive.exe",
+        "_PYI_PARENT_PROCESS_LEVEL": "1",
+        "TCL_LIBRARY": r"C:\Temp\_MEI000026e82\tcl",
+        "PATH": os.pathsep.join([r"C:\Temp\_MEI000026e82", r"C:\Windows\System32"]),
+        "KEEP_ME": "yes",
+    }
+    cleaned = updater._clean_env(dirty)
+    assert "_MEIPASS2" not in cleaned
+    assert "_PYI_ARCHIVE_FILE" not in cleaned
+    assert "_PYI_PARENT_PROCESS_LEVEL" not in cleaned
+    assert "TCL_LIBRARY" not in cleaned
+    assert "_MEI000026e82" not in cleaned["PATH"]
+    assert r"C:\Windows\System32" in cleaned["PATH"]
+    assert cleaned["KEEP_ME"] == "yes"
