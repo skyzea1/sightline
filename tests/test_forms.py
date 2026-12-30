@@ -6,9 +6,9 @@ import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
 from test_reflex import RECT, blank, play  # noqa: F401 - play is a fixture
-from zerodive import runner as runner_module
-from zerodive.result import Result
-from zerodive.script import parse
+from sightline import runner as runner_module
+from sightline.result import Result
+from sightline.script import parse
 
 
 @pytest.fixture

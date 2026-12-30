@@ -13,8 +13,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import Bench, events  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
 
 full = agent_module.describe
 agent_module.describe = lambda scene, limit=300, **more: re.sub(r"(?m)^(?:Other|Minimized) windows: .*\n?", "", full(scene, limit, **more))

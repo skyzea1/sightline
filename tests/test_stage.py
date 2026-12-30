@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from zerodive import stage as st
-from zerodive.agent import _PLAYS
-from zerodive.eyes import Control, Scene
-from zerodive.script import parse
-from zerodive.stage import _CLICK, _OVER, _PRESS, _PRESS_START, _START, Stage, name_of, play_area, words_near
-from zerodive.system import MAC
+from sightline import stage as st
+from sightline.agent import _PLAYS
+from sightline.eyes import Control, Scene
+from sightline.script import parse
+from sightline.stage import _CLICK, _OVER, _PRESS, _PRESS_START, _START, Stage, name_of, play_area, words_near
+from sightline.system import MAC
 
 pytestmark = pytest.mark.skipif(MAC, reason="needs OpenCV")
 

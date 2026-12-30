@@ -7,16 +7,16 @@ import numpy as np
 import pytest
 
 from test_goal import make  # noqa: F401
-from zerodive import live
-from zerodive.hands import Stopped
-from zerodive.models import CONFIG, ModelError
-from zerodive.result import Result
-from zerodive.script import parse
+from sightline import live
+from sightline.hands import Stopped
+from sightline.models import CONFIG, ModelError
+from sightline.result import Result
+from sightline.script import parse
 
 
 @pytest.fixture
 def visual(make, monkeypatch):
-    monkeypatch.setitem(CONFIG, "ZERODIVE_ADAPTIVE_FPS", "1")
+    monkeypatch.setitem(CONFIG, "SIGHTLINE_ADAPTIVE_FPS", "1")
     monkeypatch.setattr(live.desktop, "foreground", lambda: 1)
     monkeypatch.setattr(live.desktop, "frame_rect", lambda h: (0, 0, 1600, 900))
     monkeypatch.setattr(live.PendingFrame, "_observe", lambda self: self.stop.wait(2))
@@ -32,7 +32,7 @@ def visual(make, monkeypatch):
 
 @pytest.mark.parametrize("navigate", [False, True])
 def test_voice_dispatches_to_local_game(visual, monkeypatch, navigate):
-    from zerodive import agent as module
+    from sightline import agent as module
     monkeypatch.setattr(module, "MAC", False)
     agent = visual('click "Button 1"\nlook\n')
     monkeypatch.setattr(module.benchmark, "page", lambda scene: "memory" if not navigate or agent.model.asked else "")
@@ -54,7 +54,7 @@ def test_late_click_is_discarded_and_new_picture_sent(visual):
     assert [image for _, image, _ in agent.model.asked] == [True, True]
     assert "screen changed" in agent.model.asked[-1][0]
     assert not agent.shots and screen.shown is None and agent.runner.view is None
-    assert not any(t.name == "ZeroDive vision" for t in threading.enumerate())
+    assert not any(t.name == "Sightline vision" for t in threading.enumerate())
 
 
 def test_same_window_skips_duplicate_and_never_sends_history(visual):
@@ -176,7 +176,7 @@ def test_explicit_delay_stays_with_the_timer(visual, words, ms):
 
 
 def test_nonadaptive_mode_keeps_streaming_known_steps(make, monkeypatch):
-    monkeypatch.setitem(CONFIG, "ZERODIVE_ADAPTIVE_FPS", "0")
+    monkeypatch.setitem(CONFIG, "SIGHTLINE_ADAPTIVE_FPS", "0")
     agent = make('click #2\npress enter\ndone "Checked"\n')
     actions = []
     agent.runner.run = lambda a: actions.append(a.raw) or Result("ok", proves=True)
@@ -192,7 +192,7 @@ def test_provider_failure_cleans_up(visual):
     agent.model.stream = broken
     assert agent.run("inspect the form").status == "failed"
     assert agent.live is None and agent.eyes.screen.shown is None
-    assert not any(t.name == "ZeroDive vision" for t in threading.enumerate())
+    assert not any(t.name == "Sightline vision" for t in threading.enumerate())
 
 
 def test_vision_disabled_never_captures(visual):
@@ -351,7 +351,7 @@ def test_local_change_survives_a_large_window_and_scattered_noise():
 
 def test_unchanged_pixels_skip_jpeg_but_new_target_and_look_are_encoded(visual, monkeypatch):
     from PIL import Image
-    from zerodive.eyes import Screen
+    from sightline.eyes import Screen
 
     agent = visual("wait 100\n", "wait 100\n", "look\n", 'done "Ready"\n')
     screen = agent.eyes.screen
@@ -426,7 +426,7 @@ def test_a_windows_path_keeps_its_backslashes():
 
 
 def test_only_steam_pages_open_from_a_link(monkeypatch):
-    from zerodive import runner as module
+    from sightline import runner as module
     opened = []
     monkeypatch.setattr(module.desktop, "open_path", opened.append)
     monkeypatch.setattr(module.desktop, "activate", lambda hwnd, wait=0: True)

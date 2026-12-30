@@ -12,10 +12,10 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image, ImageDraw
 
-from zerodive.agent import Agent
-from zerodive.eyes import Screen, shrink
-from zerodive.live import LiveVision
-from zerodive.system import desktop
+from sightline.agent import Agent
+from sightline.eyes import Screen, shrink
+from sightline.live import LiveVision
+from sightline.system import desktop
 
 
 def frame(offset):

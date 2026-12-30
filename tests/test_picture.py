@@ -5,12 +5,12 @@ import numpy as np
 import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
-from zerodive import runner as runner_module
-from zerodive.agent import prompt_for
-from zerodive.eyes import Scene
-from zerodive.result import Miss
-from zerodive.runner import Denied, Result, Runner, View, hides
-from zerodive.script import parse
+from sightline import runner as runner_module
+from sightline.agent import prompt_for
+from sightline.eyes import Scene
+from sightline.result import Miss
+from sightline.runner import Denied, Result, Runner, View, hides
+from sightline.script import parse
 
 BARE = [control(1, "button", "Minimize"), control(4, "button", "Close")]
 RICH = [control(i, "button", f"Button {i}") for i in range(1, 12)]
@@ -18,7 +18,7 @@ RICH = [control(i, "button", f"Button {i}") for i in range(1, 12)]
 
 @pytest.fixture
 def runner(monkeypatch):
-    monkeypatch.setattr("zerodive.runner.Apps._load", lambda self: self._ready.set())
+    monkeypatch.setattr("sightline.runner.Apps._load", lambda self: self._ready.set())
     now = SimpleNamespace(controls=BARE)
     window = SimpleNamespace(hwnd=1, title="* (Unsaved) - Blender", exe="blender.exe", pid=7, rect=(0, 0, 1000, 800), cls="x")
     eyes = SimpleNamespace(scene=lambda *a, **k: Scene(window, now.controls))

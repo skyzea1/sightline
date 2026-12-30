@@ -1,4 +1,4 @@
-task_id,suite,app,goal,zerodive_outcome,zerodive_elapsed_ms,opendive_outcome,opendive_elapsed_ms,both_passed
+task_id,suite,app,goal,sightline_outcome,sightline_elapsed_ms,opendive_outcome,opendive_elapsed_ms,both_passed
 1,standard,Inbox,"In Inbox, select the message named Invoice Q4, then choose Move to archive",passed,3399,passed,5909,true
 2,standard,Calendar,"In Calendar, select the event named Design sync, then choose Join later",passed,5666,passed,4943,true
 3,standard,Files,"In Files, select the folder named Sketches, then choose Compress",passed,4966,wrong-target,3384,false

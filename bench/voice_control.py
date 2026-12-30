@@ -1,4 +1,4 @@
-"""Spoken commands, through the ZeroDive window, to real clicks and marks. The speech is synthetic and the
+"""Spoken commands, through the Sightline window, to real clicks and marks. The speech is synthetic and the
 model is a stand-in with prepared replies (or a real one with --real). The microphone stays off.
 """
 from __future__ import annotations
@@ -17,10 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import Bench, events  # noqa: E402
 from end_to_end import Fake  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.app import App  # noqa: E402
-from zerodive.voice import RATE  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.app import App  # noqa: E402
+from sightline.voice import RATE  # noqa: E402
 from voice_test import speak  # noqa: E402
 
 REAL = "--real" in sys.argv
@@ -34,7 +34,7 @@ def main() -> int:
     else:
         server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        models.CONFIG.update(ZERODIVE_BASE_URL=f"http://127.0.0.1:{server.server_port}", ZERODIVE_MODEL="custom:stand-in")
+        models.CONFIG.update(SIGHTLINE_BASE_URL=f"http://127.0.0.1:{server.server_port}", SIGHTLINE_MODEL="custom:stand-in")
     bench = Bench()                      # waits until nobody is using the PC
     app = App(models.Model(), listen=False)
     checks, start = [], win32.cursor()
@@ -88,7 +88,7 @@ def main() -> int:
             check('"which button ..." marks it, without pressing', o and o.status == "done" and marked == ["Square root"]
                   and shows("Display is 564"), f"{s:.1f} s after speaking: {marked} {ascii(o and o.answer)}")
             panel, box = win32.frame_rect(app.hwnd), run.marks[0].rect if run.marks else (0, 0, 0, 0)
-            check("the ZeroDive window does not cover the mark", panel[2] <= box[0] or panel[0] >= box[2] or panel[3] <= box[1] or panel[1] >= box[3])
+            check("the Sightline window does not cover the mark", panel[2] <= box[0] or panel[0] >= box[2] or panel[3] <= box[1] or panel[1] >= box[3])
             o, s = say("Okay, press it for me.")
             check('"press it for me" uses the memory', o and o.status == "done" and shows("Display is 23."), f"{s:.1f} s after speaking: {ascii(o and o.answer)}")
             check("old marks are gone", not run.marks)

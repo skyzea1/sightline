@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from zerodive import runner as module
-from zerodive.runner import Runner
+from sightline import runner as module
+from sightline.runner import Runner
 
 
 @pytest.fixture

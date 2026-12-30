@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.8)"
+        description: "Release tag (e.g. v2.0.0)"
         required: true
-        default: "v1.0.8"
+        default: "v2.0.0"
   push:
     tags:
       - "v*"
@@ -44,12 +44,12 @@ jobs:
           }
           Write-Host "Validated release tag: $tag"
 
-      - name: Stamp release version into zerodive/_version.py
+      - name: Stamp release version into sightline/_version.py
         shell: pwsh
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          "VERSION = `"$tag`"`n" | Out-File -Encoding utf8 -NoNewline zerodive/_version.py
-          Get-Content zerodive/_version.py
+          "VERSION = `"$tag`"`n" | Out-File -Encoding utf8 -NoNewline sightline/_version.py
+          Get-Content sightline/_version.py
 
       - name: Run unit tests for GUI settings and models
         shell: pwsh
@@ -60,19 +60,19 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $portableName = "ZeroDive-$tag-Portable"
+          $portableName = "Sightline-$tag-Portable"
           python -m PyInstaller --noconfirm --clean `
             --onefile --windowed `
             --name "$portableName" `
-            --icon zerodive/zerodive.ico `
-            --add-data "zerodive/silero_vad_v6.onnx;zerodive" `
-            --add-data "zerodive/zerodive.ico;zerodive" `
+            --icon sightline/sightline.ico `
+            --add-data "sightline/silero_vad_v6.onnx;sightline" `
+            --add-data "sightline/sightline.ico;sightline" `
             --add-data "skills;skills" `
             --collect-all onnxruntime `
             --collect-all dxcam `
             --collect-all sounddevice `
             --collect-all comtypes `
-            --collect-submodules zerodive `
+            --collect-submodules sightline `
             --hidden-import tkinter `
             --hidden-import PIL._tkinter_finder `
             --hidden-import h2 `
@@ -84,8 +84,8 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $portableExe = ".\dist\ZeroDive-$tag-Portable.exe"
-          $out = "$env:TEMP\zerodive_selftest.txt"
+          $portableExe = ".\dist\Sightline-$tag-Portable.exe"
+          $out = "$env:TEMP\sightline_selftest.txt"
           if (Test-Path $out) { Remove-Item $out }
           $proc = Start-Process -FilePath $portableExe -ArgumentList "--self-test", $out -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "$portableExe --self-test exited with $($proc.ExitCode)" }
@@ -107,10 +107,10 @@ jobs:
             choco install innosetup -y --no-progress
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
-          $portableRel = "..\dist\ZeroDive-$tag-Portable.exe"
-          & $iscc "/DAppVersion=$ver" "/DAppTag=$tag" "/DSourceExe=$portableRel" "installer\ZeroDive.iss"
+          $portableRel = "..\dist\Sightline-$tag-Portable.exe"
+          & $iscc "/DAppVersion=$ver" "/DAppTag=$tag" "/DSourceExe=$portableRel" "installer\Sightline.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
-          $setupExe = ".\dist\ZeroDive-$tag-Setup.exe"
+          $setupExe = ".\dist\Sightline-$tag-Setup.exe"
           if (-not (Test-Path $setupExe)) { throw "Installer not created: $setupExe" }
           Get-Item $setupExe | Select-Object Name, Length
 
@@ -118,8 +118,8 @@ jobs:
         shell: pwsh
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $portable = "ZeroDive-$tag-Portable.exe"
-          $setup = "ZeroDive-$tag-Setup.exe"
+          $portable = "Sightline-$tag-Portable.exe"
+          $setup = "Sightline-$tag-Setup.exe"
           $h1 = (Get-FileHash -Algorithm SHA256 ".\dist\$portable").Hash.ToLower()
           $h2 = (Get-FileHash -Algorithm SHA256 ".\dist\$setup").Hash.ToLower()
           @("$h1  $portable", "$h2  $setup") | Out-File -Encoding ascii ".\dist\SHA256SUMS.txt"
@@ -131,8 +131,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $portable = "dist/ZeroDive-$tag-Portable.exe"
-          $setup = "dist/ZeroDive-$tag-Setup.exe"
+          $portable = "dist/Sightline-$tag-Portable.exe"
+          $setup = "dist/Sightline-$tag-Setup.exe"
           $prev = (git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
           python scripts/release_notes.py --tag $tag --prev "$prev" --repo "${{ github.repository }}" --changelog CHANGELOG.md --checksums dist/SHA256SUMS.txt --out dist/RELEASE_NOTES.md
           if ($LASTEXITCODE -ne 0) { throw "Failed to generate release notes" }
@@ -142,5 +142,5 @@ jobs:
             gh release edit $tag --notes-file dist/RELEASE_NOTES.md
             gh release upload $tag $setup $portable dist/SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag $setup $portable dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Installer & Portable)" --notes-file dist/RELEASE_NOTES.md
+            gh release create $tag $setup $portable dist/SHA256SUMS.txt --title "Sightline $tag (Windows Installer & Portable)" --notes-file dist/RELEASE_NOTES.md
           }

@@ -9,13 +9,13 @@ import pytest
 
 from test_follow import app  # noqa: F401
 from test_goal import control, make  # noqa: F401
-from zerodive import models
-from zerodive.agent import NEW_WORDS, STOPPED, beside
-from zerodive.eyes import Scene, Screen
-from zerodive.instructions import Instructions
-from zerodive.result import Result, Unseen
-from zerodive.runner import View
-from zerodive.script import BadLine, parse
+from sightline import models
+from sightline.agent import NEW_WORDS, STOPPED, beside
+from sightline.eyes import Scene, Screen
+from sightline.instructions import Instructions
+from sightline.result import Result, Unseen
+from sightline.runner import View
+from sightline.script import BadLine, parse
 
 
 def record(agent, result=None):
@@ -165,7 +165,7 @@ def test_do_not_send_blocks_enter_before_a_permission_prompt(make):
     r = make().runner
     r.instructions = Instructions.read("Draft a message but don't send it.")
     scene = Scene(SimpleNamespace(title="Mail", exe="mail.exe", cls="editor"), [])
-    from zerodive.result import Miss
+    from sightline.result import Miss
     with pytest.raises(Miss, match="not to send"):
         r._guard_enter(scene)
 
@@ -309,7 +309,7 @@ def test_stale_targets_are_rejected_across_pages(make):
 
 
 def test_model_capture_refreshes_a_cached_frame(monkeypatch):
-    monkeypatch.setattr("zerodive.eyes.MAC", False)
+    monkeypatch.setattr("sightline.eyes.MAC", False)
     s = Screen.__new__(Screen)
     s._cam, s.covered = SimpleNamespace(grab=lambda: None), lambda: []
     s._last, s.count, s.captured, s._origin = np.zeros((8, 8, 3), np.uint8), 1, 0, (0, 0)

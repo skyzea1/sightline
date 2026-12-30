@@ -1,5 +1,5 @@
 """The whole loop on real windows, with a stand-in for the model: a local server that streams prepared
-replies at a chosen speed. It tests ZeroDive, not any model's intelligence. No key, no internet.
+replies at a chosen speed. It tests Sightline, not any model's intelligence. No key, no internet.
 """
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import models, win32  # noqa: E402
-from zerodive.agent import Agent  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.agent import Agent  # noqa: E402
 
 FIRST_WORD, WORDS_PER_S = 0.56, 400   # published figures for DeepSeek V4.1 Flash without thinking
 
@@ -57,14 +57,14 @@ class Fake(BaseHTTPRequestHandler):
                 time.sleep(1 / WORDS_PER_S)
             self.wfile.write(b'data: {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}\n\ndata: [DONE]\n\n')
         except OSError:
-            pass  # ZeroDive hung up on purpose: a line failed
+            pass  # Sightline hung up on purpose: a line failed
 
 
 def main() -> int:
     from accuracy import BROWSER, Bench, events
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    models.CONFIG.update(ZERODIVE_BASE_URL=f"http://127.0.0.1:{server.server_port}", ZERODIVE_MODEL="custom:stand-in")
+    models.CONFIG.update(SIGHTLINE_BASE_URL=f"http://127.0.0.1:{server.server_port}", SIGHTLINE_MODEL="custom:stand-in")
     bench = Bench()
     questions: list[str] = []
     instead: list = [False]          # how the user answers "may I?"

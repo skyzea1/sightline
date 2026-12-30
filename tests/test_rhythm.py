@@ -9,10 +9,10 @@ import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
 from test_reflex import RECT, play  # noqa: F401 - play is a fixture
-from zerodive import hands as hands_module
-from zerodive.hands import Hands, Quick
-from zerodive.rhythm import Lanes, Note, Rings
-from zerodive.script import BadLine, parse
+from sightline import hands as hands_module
+from sightline.hands import Hands, Quick
+from sightline.rhythm import Lanes, Note, Rings
+from sightline.script import BadLine, parse
 
 HIGH, WIDE = RECT[3] - RECT[1], RECT[2] - RECT[0]
 R, EARLY = 38, 0.8                           # size of a circle, and how long before its time it shows up

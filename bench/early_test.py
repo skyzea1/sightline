@@ -14,10 +14,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import app as app_module, natural  # noqa: E402
-from zerodive.agent import Outcome  # noqa: E402
-from zerodive.system import desktop  # noqa: E402
-from zerodive.voice import RATE, Ear, OnPC  # noqa: E402
+from sightline import app as app_module, natural  # noqa: E402
+from sightline.agent import Outcome  # noqa: E402
+from sightline.system import desktop  # noqa: E402
+from sightline.voice import RATE, Ear, OnPC  # noqa: E402
 
 SAY = "Open Calculator, and then please work out how much eighteen percent of two thousand four hundred and fifty is."
 
@@ -25,7 +25,7 @@ SAY = "Open Calculator, and then please work out how much eighteen percent of tw
 def main() -> int:
     if any("calculator" in x.title.lower() for x in desktop.windows(minimized=True)):
         raise SystemExit("NOT RUN: close Calculator first")
-    app_module.SETTINGS = Path(tempfile.mkdtemp(prefix="zerodive-early-")) / "window.json"
+    app_module.SETTINGS = Path(tempfile.mkdtemp(prefix="sightline-early-")) / "window.json"
     app_module.SETTINGS.write_text('{"place": [420, 420], "speaker": false}')
     voice, quick, checks = natural.Kokoro(), OnPC(), []
     problem = voice.prepare() or quick.check()

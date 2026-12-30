@@ -1,12 +1,12 @@
-"""The tasks that two open Skydive alternatives publish, done by ZeroDive with a real model, mouse and keyboard.
+"""The tasks that two open Skydive alternatives publish, done by Sightline with a real model, mouse and keyboard.
 
     python bench/skydive_tasks.py everyday [names]    Opensky's 23 everyday tasks, after what people ask Skydive for
     python bench/skydive_tasks.py desktop [numbers]   OpenDive's 50 desktop tasks, and 6 (51 to 56) whose screen changes
 
 The pages are stand-ins in a Chrome window with a throwaway profile. The page keeps its own record of what happened, and the
-projects' own rules decide; ZeroDive's word does not count. ZeroDive is locked into that window: it cannot open, close or
+projects' own rules decide; Sightline's word does not count. Sightline is locked into that window: it cannot open, close or
 bring up anything else. The task files (MIT licence) are fetched from GitHub at a fixed version.
-Differences from the originals: ZeroDive also gets the names of the buttons, as it always does, and the sentence that tells the
+Differences from the originals: Sightline also gets the names of the buttons, as it always does, and the sentence that tells the
 model to use only their click tool with coordinates is left out. Opensky's chat page refused real key presses; that is corrected. Every permission question is answered with yes, and counted.
 """
 from __future__ import annotations
@@ -27,15 +27,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import BROWSER, wait_for_idle  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
-from zerodive.runner import Result  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
+from sightline.runner import Result  # noqa: E402
 
 SOURCES = {"everyday": ("saadkamal/opensky/20b21ac1b82d2a05b92a70ff3d1d26b76f81ac3a/scripts/understanding-apps.js", 90),
            "desktop": ("elreco/opendive/5ba041b632d4d2cfcae9cc9a3447372992345664/scripts/bench-tasks.js", 60)}
-TITLE = "ZeroDive stand-in"
+TITLE = "Sightline stand-in"
 LEAST = 0.10                             # dollars that must stay on the key
 
 EVERYDAY = """window.begin=id=>{const t=tasks.find(t=>t.id===id);document.head.insertAdjacentHTML('beforeend','<style>'+style+'</style>');
@@ -146,7 +146,7 @@ def main() -> int:
     paid = model.provider == "openrouter"
     before = left_on_key() if paid else 9e9
     wait_for_idle()
-    site, profile, start = Site(kind), tempfile.mkdtemp(prefix="zerodive-chrome-"), win32.cursor()
+    site, profile, start = Site(kind), tempfile.mkdtemp(prefix="sightline-chrome-"), win32.cursor()
     eyes, hands = Eyes(), Hands()
     size = "1440,960" if kind == "everyday" else "920,660"
     browser, home, rows = None, [0], []

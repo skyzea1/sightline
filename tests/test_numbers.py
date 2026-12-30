@@ -2,9 +2,9 @@
 import pytest
 
 from test_goal import control
-from zerodive.eyes import Scene
-from zerodive.runner import Miss, Runner
-from zerodive.script import BadLine, Target, parse
+from sightline.eyes import Scene
+from sightline.runner import Miss, Runner
+from sightline.script import BadLine, Target, parse
 
 
 def test_the_lines():

@@ -1,5 +1,5 @@
-from zerodive.agent import Turn, remember
-from zerodive.overlay import _overlap, edge_point, place_label
+from sightline.agent import Turn, remember
+from sightline.overlay import _overlap, edge_point, place_label
 
 SCREEN = (0, 0, 1920, 1040)
 

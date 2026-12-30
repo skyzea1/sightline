@@ -1,10 +1,10 @@
-"""ZeroDive's own game player on QuickGameBench, from a copy of its server on this PC, so that nothing reaches the site or its public records.
+"""Sightline's own game player on QuickGameBench, from a copy of its server on this PC, so that nothing reaches the site or its public records.
 
     git clone https://github.com/gstar-2026-team-project/QuickGameBench && cd QuickGameBench && uv sync && uv run python -m framework.server --port 8123
     python bench/quick_games.py learn balloon-guard circles --rounds 8      it watches, writes its program and gets better
     python bench/quick_games.py test balloon-guard --rounds 3               with what it knows, on games it has not seen; prints the true results
 
-ZeroDive gets what a person gets: the words and the pictures of the game. It never sees the code of a game, its scripted solutions, or its result:
+Sightline gets what a person gets: the words and the pictures of the game. It never sees the code of a game, its scripted solutions, or its result:
 those are printed here for us only.
 """
 from __future__ import annotations
@@ -22,9 +22,9 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive.gamer import Book, Gamer, play
-from zerodive.program import Program
-from zerodive.sharp import Sharp
+from sightline.gamer import Book, Gamer, play
+from sightline.program import Program
+from sightline.sharp import Sharp
 
 NAMES = {"space": " ", "enter": "Enter", "up": "ArrowUp", "down": "ArrowDown", "left": "ArrowLeft", "right": "ArrowRight"}
 
@@ -45,7 +45,7 @@ class Local:
         from websockets.sync.client import connect
         self.close()
         self.ws = connect(f"ws://{self.server}/ws/{self.game}", max_size=None)
-        self.ws.send(json.dumps({"type": "hello", "solver": {"name": "zerodive"}, "environment": {"game": self.game, **({} if self.seed is None else {"seed": self.seed})}}))
+        self.ws.send(json.dumps({"type": "hello", "solver": {"name": "sightline"}, "environment": {"game": self.game, **({} if self.seed is None else {"seed": self.seed})}}))
         self.info = json.loads(self.ws.recv())
         self.frames, self.count, self.done, self.ended = [], 0, False, threading.Event()
         self.taken, self.late = -1, 0
@@ -130,7 +130,7 @@ class Local:
 
 
 def asker(spec: str = "", effort: str = ""):
-    from zerodive.models import Model, load_env
+    from sightline.models import Model, load_env
     load_env()
     model, spent = Model(spec, effort), {"calls": 0, "in": 0, "out": 0}
 

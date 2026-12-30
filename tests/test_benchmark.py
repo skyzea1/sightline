@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from test_goal import control
-from zerodive import benchmark
-from zerodive.result import Miss
+from sightline import benchmark
+from sightline.result import Miss
 
 
 @pytest.mark.parametrize("name,kind", benchmark.PAGES.items())

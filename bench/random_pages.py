@@ -1,4 +1,4 @@
-"""SwoopDive's random test: 30 small web pages, drawn from a seed, done by ZeroDive with a real model, mouse and keyboard.
+"""SwoopDive's random test: 30 small web pages, drawn from a seed, done by Sightline with a real model, mouse and keyboard.
 
     python bench/random_pages.py                          all 30 pages, a new draw
     python bench/random_pages.py --seed abc               the same draw again
@@ -6,9 +6,9 @@
     python bench/random_pages.py --minutes 5 --log run.jsonl
 
 The pages (MIT licence) come from github.com/faysaliteng/swoopdive at a fixed version, unchanged. They judge themselves: solved, out of
-time, and every click on a wrong thing. ZeroDive gets the one sentence that the test gives to every program. When it stops before the
+time, and every click on a wrong thing. Sightline gets the one sentence that the test gives to every program. When it stops before the
 end it is started again with the same sentence, and that is counted.
-Differences from the original: the pages open in a Chrome window with a throwaway profile, and ZeroDive is locked into that window.
+Differences from the original: the pages open in a Chrome window with a throwaway profile, and Sightline is locked into that window.
 Don't touch the mouse while it runs. Press Esc to stop.
 """
 from __future__ import annotations
@@ -30,11 +30,11 @@ from urllib.parse import urlencode, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accuracy import BROWSER, only, wait_for_idle  # noqa: E402
 from skydive_tasks import Canvas, left_on_key  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
-from zerodive.runner import Result  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
+from sightline.runner import Result  # noqa: E402
 
 SOURCE = "https://raw.githubusercontent.com/faysaliteng/swoopdive/1fc1a7a537a51639374b17b6395e2862d08b1a38/bench/pages/"
 FILES = ("start.html", "draw.html", "end.html", "common.js", "front.js")
@@ -106,7 +106,7 @@ def main() -> int:
     if before < LEAST:
         raise SystemExit(f"NOT RUN: only ${before:.2f} left on the key")
     wait_for_idle()
-    pages, profile, start = Pages(), tempfile.mkdtemp(prefix="zerodive-chrome-"), win32.cursor()
+    pages, profile, start = Pages(), tempfile.mkdtemp(prefix="sightline-chrome-"), win32.cursor()
     eyes, hands = Eyes(), Hands()
     only(hands, TITLE)
     print(f"model: {model.spec} {model.effort} | draw {a.seed}, {count} pages | ${before:.2f} left on the key", flush=True)

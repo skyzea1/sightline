@@ -1,7 +1,7 @@
-"""Does ZeroDive hit what it aims at, and does it admit when it doesn't? No AI involved.
+"""Does Sightline hit what it aims at, and does it admit when it doesn't? No AI involved.
 
 A test page reports every click and keystroke it receives to this script, so the score never relies on
-what ZeroDive believes. The page opens in a separate Chrome window with a throwaway profile.
+what Sightline believes. The page opens in a separate Chrome window with a throwaway profile.
 Don't touch the mouse while it runs. Press Esc to stop.
 """
 from __future__ import annotations
@@ -20,17 +20,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from zerodive import win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands, Interrupted, Stopped  # noqa: E402
-from zerodive.agent import describe  # noqa: E402
-from zerodive.runner import Result, Runner, View  # noqa: E402
-from zerodive.script import parse  # noqa: E402
+from sightline import win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands, Interrupted, Stopped  # noqa: E402
+from sightline.agent import describe  # noqa: E402
+from sightline.runner import Result, Runner, View  # noqa: E402
+from sightline.script import parse  # noqa: E402
 
 BROWSER = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 events: list[dict] = []
 
-PAGE = """<!doctype html><meta charset=utf-8><title>ZeroDive test page</title>
+PAGE = """<!doctype html><meta charset=utf-8><title>Sightline test page</title>
 <style>body{font:13px Segoe UI;margin:8px;background:#fff}button{margin:3px;padding:0}
 #spin{width:14px;height:14px;background:#c33;animation:s 1s linear infinite;display:inline-block}
 @keyframes s{to{transform:rotate(360deg)}}input{margin:3px;width:200px}canvas{border:1px solid #888}
@@ -38,7 +38,7 @@ PAGE = """<!doctype html><meta charset=utf-8><title>ZeroDive test page</title>
 <div id=root></div><script>
 const send=o=>navigator.sendBeacon('/e',JSON.stringify(o));const root=document.getElementById('root');
 const mode=location.hash.slice(1);let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
-document.title='ZeroDive test '+mode;
+document.title='Sightline test '+mode;
 if(mode=='buttons'){for(let i=1;i<=100;i++){const b=document.createElement('button');b.textContent=(rnd()<.3?'':'T')+i;
  b.setAttribute('aria-label','Target '+String(i).padStart(3,'0'));b.style.width=16+rnd()*90+'px';b.style.height=14+rnd()*24+'px';
  b.onclick=()=>{b.style.background='#9d9';b.setAttribute('aria-pressed','true');send({hit:i})};root.append(b)}}
@@ -103,7 +103,7 @@ def wait_for_idle(seconds=15, patience=75):
 
 
 def only(hands, *titles):
-    """The model may see and touch only the programs whose windows start with these titles: never those of the person, nor a ZeroDive that is open.
+    """The model may see and touch only the programs whose windows start with these titles: never those of the person, nor a Sightline that is open.
     When something else is in front, such as another test, the run ends instead of clicking or typing there."""
     real, ours = win32.windows, set()
 
@@ -135,7 +135,7 @@ class Bench:
         self.runner = Runner(self.eyes, self.hands, confirm=lambda t: False)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.profile = tempfile.mkdtemp(prefix="zerodive-chrome-")
+        self.profile = tempfile.mkdtemp(prefix="sightline-chrome-")
         self.browser: subprocess.Popen | None = None
         self.scores: list[tuple[str, int, int, list[float]]] = []
         self.problems: list[str] = []
@@ -148,7 +148,7 @@ class Bench:
                                       f"--app=http://127.0.0.1:{self.server.server_port}/#{mode}"])
         end = time.perf_counter() + 20
         while time.perf_counter() < end:
-            win = next((w for w in win32.windows() if w.title.startswith("ZeroDive test " + mode)), None)
+            win = next((w for w in win32.windows() if w.title.startswith("Sightline test " + mode)), None)
             if win and win32.activate(win.hwnd):
                 self.hands.arm()
                 self.runner.look()
@@ -161,7 +161,7 @@ class Bench:
 
     def close_page(self):
         for w in win32.windows():
-            if w.title.startswith("ZeroDive test "):
+            if w.title.startswith("Sightline test "):
                 win32.user32.PostMessageW(w.hwnd, 0x0010, 0, 0)
         if self.browser:
             try:
@@ -192,11 +192,11 @@ class Bench:
             good += real and r.status == "ok"
             times.append(r.ms)
             if not (real and r.status == "ok"):
-                self.problems.append(f"button {i}: page got {events[n:]}, ZeroDive said {r.status} {r.note}")
+                self.problems.append(f"button {i}: page got {events[n:]}, Sightline said {r.status} {r.note}")
         self.score("click by name (web, 16-106 px)", good, 100, times)
 
     def jiggle(self):
-        """The user takes the mouse in the middle of a click: ZeroDive lets go, waits, and then clicks the right thing."""
+        """The user takes the mouse in the middle of a click: Sightline lets go, waits, and then clicks the right thing."""
         self.page("buttons")
         rnd, good, waits = random.Random(4), 0, []
         for i in rnd.sample([k for k in range(1, 101) if k != 50], 8):       # 50 is for the next test
@@ -233,11 +233,11 @@ class Bench:
 
         # The user clicks into another program in the middle of a task.
         win, checks = win32.foreground(), {}
-        other = subprocess.Popen([sys.executable, "-c", "import tkinter as t; r=t.Tk(); r.title('ZeroDive test other'); r.geometry('260x160+1500+700'); "
+        other = subprocess.Popen([sys.executable, "-c", "import tkinter as t; r=t.Tk(); r.title('Sightline test other'); r.geometry('260x160+1500+700'); "
                                   "e=t.Entry(r); e.pack(fill='both', expand=True); e.focus_force(); r.mainloop()"])
         try:
             end = time.perf_counter() + 10
-            while not (box := next((x for x in win32.windows() if x.title == "ZeroDive test other"), None)) and time.perf_counter() < end:
+            while not (box := next((x for x in win32.windows() if x.title == "Sightline test other"), None)) and time.perf_counter() < end:
                 time.sleep(0.05)
 
             def user_click():
@@ -257,7 +257,7 @@ class Bench:
             threading.Timer(2.5, lambda: stays.append(win32.foreground() == box.hwnd)).start()
             r = self.do('click "Target 050"')
             checks["it stays in front while they use it"] = stays == [True] and time.perf_counter() - clicked >= Hands.AFTER_USING - 0.1
-            checks["ZeroDive looks again before it acts"] = r.taken and len(events) == n
+            checks["Sightline looks again before it acts"] = r.taken and len(events) == n
             self.runner.look()
             r = self.do('click "Target 050"')
             wait_event(n + 1)
@@ -374,26 +374,26 @@ class Bench:
             win32.user32.PostMessageW(win32.foreground(), 0x0010, 0, 0)
 
     def notepad(self):
-        path = Path(self.profile) / "zerodive-typing-test.txt"
+        path = Path(self.profile) / "sightline-typing-test.txt"
         path.write_text("", encoding="utf-8")
         subprocess.Popen(["notepad.exe", str(path)])
         end = time.perf_counter() + 10
         win = None
         while time.perf_counter() < end and not win:
             time.sleep(0.1)
-            win = next((w for w in win32.windows() if "zerodive-typing-test" in w.title), None)
+            win = next((w for w in win32.windows() if "sightline-typing-test" in w.title), None)
         if not win or not win32.activate(win.hwnd):
             self.problems.append("notepad did not open")
             return self.score("notepad typing", 0, 1, [])
         time.sleep(0.6)
         self.hands.arm()
-        self.runner.look()  # the test switched windows itself; without this ZeroDive rightly refuses to type
+        self.runner.look()  # the test switched windows itself; without this Sightline rightly refuses to type
         text = "The quick brown fox jumps over the lazy dog. " * 12 + "Ünïcödé नमस्ते 🚀\nSecond line."
-        if "zerodive-typing-test" not in win32.title(win32.foreground()):
+        if "sightline-typing-test" not in win32.title(win32.foreground()):
             raise SystemExit("the test tab is not in front; stopping so nothing is typed into another note")
         r = self.do("type " + json.dumps(text, ensure_ascii=False))
         ok = False
-        if "zerodive-typing-test" in win32.title(win32.foreground()):
+        if "sightline-typing-test" in win32.title(win32.foreground()):
             self.do("press ctrl+s")
             time.sleep(0.5)
             ok = path.read_text(encoding="utf-8-sig").replace("\r\n", "\n") == text
@@ -407,7 +407,7 @@ class Bench:
 if __name__ == "__main__":
     games = win32.running_games()
     if games:
-        raise SystemExit(f"close {', '.join(games)} first: its anti-cheat may treat ZeroDive as a cheat")
+        raise SystemExit(f"close {', '.join(games)} first: its anti-cheat may treat Sightline as a cheat")
     wanted = sys.argv[1:] or ["buttons", "jiggle", "points", "fields", "traps", "calculator", "notepad"]
     start_cursor, bench = win32.cursor(), Bench()
     try:

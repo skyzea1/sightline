@@ -5,8 +5,8 @@ import time
 import numpy as np
 import pytest
 
-from zerodive import natural
-from zerodive.natural import Words, in_words, readable, sentences
+from sightline import natural
+from sightline.natural import Words, in_words, readable, sentences
 
 LISTED = {"zero": "zˈɪɹO", "dive": "dˈIv", "v": "vˈi", "l": "ˈɛl", "c": "sˈi", "u": "jˈu", "s": "ˈɛs", "us": "ˌʌs", "apple": "ˈæpəl", "button": "bˈʌtᵊn", "screen": "skɹˈin", "reader": "ɹˈidəɹ"}
 
@@ -35,7 +35,7 @@ def test_numbers_and_signs_become_words(text, said):
 
 def test_no_word_is_left_out():
     words = Words(LISTED)
-    assert words.one("ZeroDive") == "zˈɪɹO dˈIv"
+    assert words.one("Sightline") == "zˈɪɹO dˈIv"
     assert words.one("VLC") == "vˈi ˈɛl sˈi" and words.one("US") == "jˈu ˈɛs" and words.one("us") == "ˌʌs"
     assert words.one("screenreader") == "skɹˈinɹˌidəɹ"
     assert words.one("Venkatesh") == "vˈɛnkætɛʃ"
@@ -89,7 +89,7 @@ def test_a_damaged_download_is_not_used(monkeypatch, tmp_path):
 
 
 def test_the_built_in_voice_speaks_until_the_natural_one_is_ready(monkeypatch):
-    from zerodive import voice
+    from sightline import voice
     spoken = []
     for name in ("_windows", "_mac"):
         monkeypatch.setattr(voice.Mouth, name, lambda self: lambda text: spoken.append(("built-in", text)))

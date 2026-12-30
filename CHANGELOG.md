@@ -1,6 +1,18 @@
 # Changelog
 
-All notable changes to this fork (`skyzea1/zero-dive`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
+All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
+
+## [v2.0.0] - 2026-12-30
+
+### New Features
+- **Rebranded to Sightline:** Renamed the app, Windows installer/portable executables (`Sightline-v2.0.0-Setup.exe`, `Sightline-v2.0.0-Portable.exe`), Python package (`sightline`), environment prefix (`SIGHTLINE_*`), and GitHub repository (`skyzea1/sightline`).
+- **New Mirage Brand Identity:** Added the new multi-resolution holographic double-cursor Windows icon (`sightline/sightline.ico`) and refreshed hero banner (`launcher/logo.png`).
+
+### Security
+- **Seamless User Data & Encrypted Vault Migration:** On first launch, Sightline automatically migrates settings, chat history, local models, and Windows DPAPI-encrypted API keys from `%LOCALAPPDATA%\ZeroDive` to `%LOCALAPPDATA%\Sightline` (re-encrypting under Sightline's DPAPI entropy) and transparently maps legacy `ZERODIVE_*` environment variables to `SIGHTLINE_*`.
+
+### Documentation & Tooling
+- Preserved upstream MIT attribution to `ZeroTheGOAT/zero-dive` in `LICENSE` and `THIRD_PARTY_NOTICES.md` while updating all documentation, workflows, installer metadata, and test suites to `Sightline`.
 
 ## [v1.1.6] - 2026-12-30
 

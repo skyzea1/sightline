@@ -6,8 +6,8 @@ import time
 import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
-from zerodive import agent as agent_module, pointing
-from zerodive.pointing import Pointing, points, resting
+from sightline import agent as agent_module, pointing
+from sightline.pointing import Pointing, points, resting
 
 
 @pytest.mark.parametrize("said", ["Play this.", "Look here", "Watch this", "What is this?", "Click that", "what's that", "Click where I'm pointing", "Read what is under my mouse", "the one over there", "Open these"])
@@ -51,13 +51,13 @@ def test_the_place_is_from_while_they_spoke_not_from_later(desk):
     desk["mouse"] = (10, 10)
     time.sleep(0.3)
     assert p.spot(True) == (700, 400) and p.spot(False) == (10, 10)
-    sent[0] = 1                                             # from now on ZeroDive moves it
+    sent[0] = 1                                             # from now on Sightline moves it
     time.sleep(0.1)
     seen = len(p.trail)
     time.sleep(0.1)
     assert len(p.trail) == seen
     desk["pid"] = 99
-    assert p.spot(True) is None                             # on ZeroDive's own bar
+    assert p.spot(True) is None                             # on Sightline's own bar
 
 
 def test_the_model_is_told_what_is_there(make, desk):  # noqa: F811
@@ -91,7 +91,7 @@ def test_the_ring_is_at_the_right_place_and_only_in_the_picture():
     np = pytest.importorskip("numpy")
     from PIL import Image
 
-    from zerodive.eyes import Screen
+    from sightline.eyes import Screen
     s, img = Screen.__new__(Screen), np.zeros((900, 1600, 3), np.uint8)
     s.crop = lambda rect, fresh=False: (img, (100, 50, 1700, 950))
     data, size, _ = s.jpeg((100, 50, 1700, 950), 800, ring=(900, 500))

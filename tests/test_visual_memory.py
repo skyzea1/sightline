@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from test_goal import control, make  # noqa: F401
-from zerodive import agent as module, benchmark, visual_memory as memory
-from zerodive.eyes import Scene
-from zerodive.result import Result
+from sightline import agent as module, benchmark, visual_memory as memory
+from sightline.eyes import Scene
+from sightline.result import Result
 
 
 def test_flash_needs_exact_count_then_dark_faces():
@@ -33,7 +33,7 @@ def test_flash_needs_exact_count_then_dark_faces():
 ])
 @pytest.mark.parametrize("success", [True, False])
 def test_confirmed_voice_stays_on_the_requested_test(make, monkeypatch, words, success):
-    monkeypatch.setitem(module.CONFIG, "ZERODIVE_ADAPTIVE_FPS", "1")
+    monkeypatch.setitem(module.CONFIG, "SIGHTLINE_ADAPTIVE_FPS", "1")
     monkeypatch.setattr(module, "MAC", False)
     agent = make()
     window = replace(agent.runner.look().window, title=memory.TITLE + " - Brave")

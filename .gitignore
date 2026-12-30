@@ -7,7 +7,7 @@ __pycache__/
 
 # Personal: settings of this PC, pictures
 window.json
-.zerodive.json
+.sightline.json
 *.jpg
 *.jpeg
 .claude/

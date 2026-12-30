@@ -8,10 +8,10 @@ import pytest
 
 from test_goal import make  # noqa: F401 - make is a fixture
 from test_reflex import RECT, play  # noqa: F401 - play is a fixture
-from zerodive import aim, reflex
-from zerodive.aim import Aimer, Blob, Lens, Look, Scenery, arrival, blobs, figures, fit, heads, lit, lit_balls, look_of, pick, playfield, recolour, see, roams, set_colour, stays, tiny, trainer
-from zerodive.script import BadLine, parse
-from zerodive.system import MAC
+from sightline import aim, reflex
+from sightline.aim import Aimer, Blob, Lens, Look, Scenery, arrival, blobs, figures, fit, heads, lit, lit_balls, look_of, pick, playfield, recolour, see, roams, set_colour, stays, tiny, trainer
+from sightline.script import BadLine, parse
+from sightline.system import MAC
 
 W, H = 1920, 1080
 
@@ -333,7 +333,7 @@ def test_the_lens_is_measured_from_what_stands_still_when_a_few_run_about():
 def test_the_lens_is_measured_from_the_walls_when_the_only_target_runs_about():
     """Lightningtrack: one target that strafes and jumps. Measured by it, the sensitivity came out a third too low."""
     import cv2
-    from zerodive.aim import Scenery
+    from sightline.aim import Scenery
     rng = np.random.default_rng(5)
     wall = cv2.GaussianBlur(cv2.resize(rng.integers(20, 160, (90, 160, 3), np.uint8), (3200, 1800), interpolation=cv2.INTER_NEAREST), (0, 0), 2)
 

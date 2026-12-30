@@ -1,6 +1,6 @@
 # Versioning Policy
 
-Every release tag in `skyzea1/zero-dive` follows `vMAJOR.MINOR.PATCH` with fixed base-10 rollover on the 2nd and 3rd components:
+Every release tag in `skyzea1/sightline` follows `vMAJOR.MINOR.PATCH` with fixed base-10 rollover on the 2nd and 3rd components:
 
 - **1st number (`MAJOR`):** Unlimited non-negative integer (`0, 1, 2, ..., 9, 10, 11, ...`)
 - **2nd number (`MINOR`):** `0` to `9` (max `9`)

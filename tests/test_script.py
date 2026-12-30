@@ -1,7 +1,7 @@
 import pytest
 
-from zerodive.agent import simple_command, wants_answer
-from zerodive.script import BadLine, Target, parse
+from sightline.agent import simple_command, wants_answer
+from sightline.script import BadLine, Target, parse
 
 
 def T(**k):
@@ -71,12 +71,12 @@ def test_mark():
     ("Can you open Brave?", ("open", "Brave")), ("Uh can you minimize Claude Code?", ("minimize", "Claude Code")),
     ("Open calculator.", ("open", "calculator")), ("Okay, close Brave please.", ("close", "Brave")),
     ("minimize all the screens", ("minimize", "all")), ("Minimise everything.", ("minimize", "all")),
-    ("show me the desktop", ("minimize", "all")), ("Hey ZeroDive, could you open the calculator app for me?", ("open", "calculator")),
+    ("show me the desktop", ("minimize", "all")), ("Hey Sightline, could you open the calculator app for me?", ("open", "calculator")),
     ("Close it.", None), ("open the file", None), ("Which button closes this?", None), ("close the tab", None),
     ("What is 47 times 12?", None),
 ])
 def test_simple_commands(said, expected):
-    from zerodive.agent import simple_command
+    from sightline.agent import simple_command
     assert simple_command(said) == expected
 
 
@@ -89,13 +89,13 @@ def test_window_actions():
 
 
 def test_numbers_are_not_read_aloud():
-    from zerodive.agent import spoken
+    from sightline.agent import spoken
     assert spoken("The Square root button (#26) gives you the square root.") == "The Square root button gives you the square root."
     assert spoken("MiniMax Code is this desktop shortcut, number 36 in the list.") == "MiniMax Code is this desktop shortcut."
 
 
 def test_press_the_marked_button():
-    from zerodive.agent import means_the_mark
+    from sightline.agent import means_the_mark
     for said in ("Okay, press it for me.", "Okay Press it for me.", "Click on that button please"):
         assert means_the_mark(said)
     for said in ("Press it twice", "Open it in Brave", "Press enter"):
@@ -103,7 +103,7 @@ def test_press_the_marked_button():
 
 
 def test_pause_in_a_sentence():
-    from zerodive.voice import joined, unfinished
+    from sightline.voice import joined, unfinished
     assert joined(["Can you open the.", "Calculator."]) == "Can you open the Calculator."
     assert unfinished("Can you open the") and unfinished("Open")
     assert not unfinished("Close it.") and not unfinished("Turn it on.")
@@ -111,7 +111,7 @@ def test_pause_in_a_sentence():
 
 def test_list_numbers_are_not_item_numbers():
     from types import SimpleNamespace as N
-    from zerodive.runner import Runner
+    from sightline.runner import Runner
     wrong, right = N(role="button", name="Target 011"), N(role="button", name="Target 017")
     scene = N(controls=[wrong, right])
     check = lambda task, control: Runner._mixed_up(N(task=task), scene, 17, control)
@@ -140,7 +140,7 @@ def test_unusable_drawing(line):
 
 
 def test_loop_stays_outside_the_thing():
-    from zerodive.ink import loop, part
+    from sightline.ink import loop, part
     for rect in ((100, 100, 140, 130), (100, 100, 500, 130), (50, 50, 60, 300)):
         for seed in range(12):
             inside = [p for p in loop(rect, 9, seed) if rect[0] < p[0] < rect[2] and rect[1] < p[1] < rect[3]]
@@ -149,7 +149,7 @@ def test_loop_stays_outside_the_thing():
 
 
 def test_own_voice_is_not_a_command():
-    from zerodive.voice import without_echo
+    from sightline.voice import without_echo
     own = "It's the button I marked, at the top."
     assert without_echo("It's the button I marked at the top.", own) == ""
     assert without_echo("It's the button I marked no the other one", own) == "no the other one"
@@ -178,6 +178,6 @@ def test_glued_words_are_still_a_command():
     assert simple_command("Openly") is None
 
 
-@pytest.mark.parametrize("name", ["ZeroDive", "zero dive", "Zero-Dive", "Hey Zero Dive"])
+@pytest.mark.parametrize("name", ["Sightline", "sight line", "Sight-Line", "Hey Sight Line"])
 def test_its_own_name_is_only_politeness(name):
     assert simple_command(f"{name}, open Brave.") == ("open", "Brave")

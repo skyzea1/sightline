@@ -1,4 +1,4 @@
-"""Does ZeroDive recognise and play a game that opens in a small window on a page with many games? In a real browser, with the games of a local
+"""Does Sightline recognise and play a game that opens in a small window on a page with many games? In a real browser, with the games of a local
 copy of QuickGameBench (see quick_games.py), so nothing reaches the site. No AI model. It uses the keyboard and mouse, and waits until nobody does.
 
 python bench/popup_game.py balloon-guard --pictures folder
@@ -15,14 +15,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accuracy import BROWSER, wait_for_idle  # noqa: E402
-from zerodive import win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
-from zerodive.runner import Runner  # noqa: E402
-from zerodive.script import parse  # noqa: E402
-from zerodive.stage import frame_of, game_of  # noqa: E402
+from sightline import win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
+from sightline.runner import Runner  # noqa: E402
+from sightline.script import parse  # noqa: E402
+from sightline.stage import frame_of, game_of  # noqa: E402
 
-TITLE = "ZeroDive game list"
+TITLE = "Sightline game list"
 PAGE = """<!DOCTYPE html><title>{title}</title><style>body{{margin:0;background:#12141c;color:#eee;font:16px sans-serif}}a{{color:#8af;margin:12px;display:inline-block}}
 dialog{{margin:auto;padding:0;background:#10151c;color:#eee;border:1px solid #333;border-radius:12px;overflow:hidden}}dialog[open]{{display:flex}}
 iframe{{border:0;width:min(92vh,70vw);height:min(92vh,70vw)}}aside{{width:260px;padding:16px}}dialog::backdrop{{background:#000a}}</style>
@@ -41,7 +41,7 @@ def main() -> int:
     good = 0
     for game in a.games:
         wait_for_idle()
-        folder = Path(tempfile.mkdtemp(prefix="zerodive-popup-"))
+        folder = Path(tempfile.mkdtemp(prefix="sightline-popup-"))
         name = game.replace("-", " ").title()
         (folder / "list.html").write_text(PAGE.format(title=TITLE, name=name, server=a.server, game=game), "utf-8")
         browser = subprocess.Popen([BROWSER, f"--user-data-dir={folder / 'profile'}", "--no-first-run", "--disable-sync", "--no-default-browser-check",

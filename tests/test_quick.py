@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 
 from test_goal import Eyes, Hands, control, make  # noqa: F401 - make is a fixture
-from zerodive import models
-from zerodive.agent import NO_REQUEST
-from zerodive.eyes import Scene
-from zerodive.models import Model
-from zerodive.runner import Result, Runner
-from zerodive.script import parse
-from zerodive.voice import RATE, Ear, Sentence, plain
+from sightline import models
+from sightline.agent import NO_REQUEST
+from sightline.eyes import Scene
+from sightline.models import Model
+from sightline.runner import Result, Runner
+from sightline.script import parse
+from sightline.voice import RATE, Ear, Sentence, plain
 
 
 # --- the draft and the exact words -----------------------------------------------------------
@@ -68,7 +68,7 @@ LOUD, QUIET = (lambda t: np.full(int(RATE * t), 0.5, "float32")), (lambda t: np.
 
 
 def ear_with(service, monkeypatch, **more):
-    monkeypatch.setattr("zerodive.voice.SpeechGate", Gate)
+    monkeypatch.setattr("sightline.voice.SpeechGate", Gate)
     got, log, trouble = [], [], []
     ear = Ear(lambda text, over, sentence: got.append(sentence), careful=service, **more)
     ear.wrote, ear.trouble = lambda **e: log.append(e), trouble.append
@@ -76,7 +76,7 @@ def ear_with(service, monkeypatch, **more):
 
 
 def test_one_sentence_with_a_pause_is_written_down_in_one_piece(monkeypatch):
-    from zerodive.voice import Careful
+    from sightline.voice import Careful
 
     class Slow(Careful):
         """Refuses a second request beside the first, as OpenRouter does when little credit is left."""
@@ -116,19 +116,19 @@ def test_when_no_service_answers_the_user_is_told(monkeypatch):
 
 
 def test_without_the_live_service_the_careful_one_is_not_held_up(monkeypatch):
-    from zerodive.voice import Live
+    from sightline.voice import Live
     monkeypatch.setattr(Live, "_connect", lambda self: (_ for _ in ()).throw(OSError("403")))
     fine = type("Fine", (), {"model": "fine", "problem": "", "warm": lambda self: None, "__call__": lambda self, sound, names=(), wanted=None: "close brave"})()
     ear, got, log, trouble = ear_with(fine, monkeypatch, live=Live("x", "k"))
     ear.live.want(True)
     ear.feed(np.concatenate([LOUD(0.5), QUIET(1.0)]))
     assert got and got[0].take(0.1) == "close brave" and not trouble
-    ear.zerodive_says("It is the square root button")
+    ear.sightline_says("It is the square root button")
     ear.feed(LOUD(0.3))
     ear._split = lambda: pytest.fail("half of it would be lost")
     ear._louder = lambda loud: True
     ear.feed(LOUD(0.3))
-    ear.zerodive_says("")
+    ear.sightline_says("")
     ear.feed(QUIET(1.0))
     assert len(got) == 2
 
@@ -137,10 +137,10 @@ def test_no_large_speech_model_is_needed(monkeypatch):
     import sys
     from pathlib import Path
 
-    import zerodive.voice
-    code = Path(zerodive.voice.__file__).read_text(encoding="utf-8").lower()
+    import sightline.voice
+    code = Path(sightline.voice.__file__).read_text(encoding="utf-8").lower()
     assert not [x for x in ("whisper", "parakeet", "onnx_asr") if x in code]
-    zerodive.voice.SpeechGate()(np.zeros(512, "float32"))        # the detector comes with ZeroDive
+    sightline.voice.SpeechGate()(np.zeros(512, "float32"))        # the detector comes with Sightline
     assert "faster_whisper" not in sys.modules and "ctranslate2" not in sys.modules
     with pytest.raises(ValueError):
         Ear(lambda *a: None)
@@ -193,7 +193,7 @@ def test_closing_what_is_not_open(make, monkeypatch):  # noqa: F811
 
 
 def test_waiting_ends_when_the_screen_stands_still(monkeypatch):
-    from zerodive import runner as module
+    from sightline import runner as module
     r = Runner.__new__(Runner)
     r.watch = type("W", (), {"check": lambda self, action, inside=True: ""})()
     r.hurry, clock = False, [0.0]
@@ -232,13 +232,13 @@ def test_moving_the_mouse():
     ("I said. Place the mouse cursor.", None), ("Minimize this.", ("minimize", "this")), ("Close this tab", ("close", "this tab")),
     ("close this window", ("close", "this")), ("Close this.", None)])
 def test_mouse_places_need_no_model(said, expected):
-    from zerodive.agent import simple_command
+    from sightline.agent import simple_command
     assert simple_command(said) == expected
 
 
 def shop():
     """Three products, each with the same button below its name; the page is drawn again after every click."""
-    from zerodive.eyes import Control
+    from sightline.eyes import Control
     out = []
     for n, name in enumerate(("Whole milk", "Oat milk", "Apples")):
         x = 100 + 300 * n
@@ -248,8 +248,8 @@ def shop():
 
 
 def test_one_of_many_buttons_with_the_same_name():
-    from zerodive.agent import describe
-    from zerodive.eyes import labels
+    from sightline.agent import describe
+    from sightline.eyes import labels
     scene, r = shop(), Runner.__new__(Runner)
     assert labels(scene.controls) == {3: "Whole milk $4.00", 6: "Oat milk $4.00", 9: "Apples $4.00"}
     r.seen = scene
@@ -266,7 +266,7 @@ def test_one_of_many_buttons_with_the_same_name():
 
 def test_a_moved_thing_is_checked_where_it_should_be():
     """It once said "moved to Thursday" because both words were somewhere on the screen."""
-    from zerodive.eyes import Control
+    from sightline.eyes import Control
     r = Runner.__new__(Runner)
     r.closed = (0, "")
     days = [Control(n + 1, "text", day, (100 + 200 * n, 50, 290 + 200 * n, 70)) for n, day in enumerate(("Tuesday", "Wednesday", "Thursday"))]
@@ -278,7 +278,7 @@ def test_a_moved_thing_is_checked_where_it_should_be():
 
 
 def test_a_small_change_is_seen(monkeypatch):
-    from zerodive.runner import Picture
+    from sightline.runner import Picture
     frame = np.zeros((300, 400, 3), "uint8")
     screen = type("S", (), {"crop": lambda self, rect: (frame, rect), "thumb": lambda self, rect: frame[::3, ::3].astype("int16")})()
     def change(area, restless=False):
@@ -304,8 +304,8 @@ def test_closing_a_tab_is_not_closing_a_window():
 
 
 def test_corner_buttons_are_clicked(monkeypatch):
-    from zerodive import runner as module
-    from zerodive.eyes import Control
+    from sightline import runner as module
+    from sightline.eyes import Control
     r = Runner.__new__(Runner)
     named = lambda name, l, rr: Control(id=1, role="button", name=name, rect=(l, 0, rr, 30))
     controls = [named("Close", 300, 320), named("Minimize", 850, 900), named("Restore", 900, 950), named("Close", 950, 1000)]
@@ -323,8 +323,8 @@ def test_the_service_must_not_end_sentences_itself():
     """Two pieces for one sentence: the second one got lost."""
     from pathlib import Path
 
-    import zerodive.voice
-    assert '"vadThreshold": 0' in Path(zerodive.voice.__file__).read_text(encoding="utf-8")
+    import sightline.voice
+    assert '"vadThreshold": 0' in Path(sightline.voice.__file__).read_text(encoding="utf-8")
     assert plain("Now, draw!") == "now draw"
 
 
@@ -333,7 +333,7 @@ def heard_by(draft, exact, busy=False):
     """What the app does with a sentence: (jobs, submitted, sentence)."""
     import queue
 
-    from zerodive.app import App
+    from sightline.app import App
     app, done = App.__new__(App), []
     app.ui, app.jobs, app.busy, app.waiting = queue.Queue(), queue.Queue(), busy, ""
     app.submit = lambda text, spoken=False, over=False: done.append(text)
@@ -459,7 +459,7 @@ def test_a_broken_connection_does_not_lose_the_sentence(monkeypatch):
 def answer_with(monkeypatch, *replies):
     """A transcription service that gives these replies: (status, JSON). Returns what it was asked."""
     import httpx
-    from zerodive import voice
+    from sightline import voice
     asked, left = [], list(replies)
 
     def handle(request):
@@ -486,19 +486,19 @@ def test_openrouter_gets_json_and_the_others_a_file(monkeypatch):
 
 
 def test_too_little_credit_is_said_in_plain_words(monkeypatch):
-    from zerodive.app import App
+    from sightline.app import App
     make_service, _ = answer_with(monkeypatch, (402, {"error": {"message": "This request requires at least $0.50 in balance for audio. To increase, visit https://x"}}))
     problem = make_service("openrouter:a/b").check()
     assert App._why(None, problem, "openrouter:a/b") == "your OpenRouter key has too little credit left, and this needs at least $0.50"
 
 
 def test_a_transcriber_chosen_in_the_window_is_the_only_one_that_hears(monkeypatch):
-    from zerodive import voice
+    from sightline import voice
     monkeypatch.setattr(voice.Live, "_keep", lambda self: None)
     monkeypatch.setattr(models, "EARS", {})
     monkeypatch.setattr(voice, "EARS", models.EARS)
-    for name, value in (("OPENROUTER_API_KEY", "k"), ("MISTRAL_API_KEY", ""), ("ZERODIVE_STT", "openrouter:inworld/x-realtime"),
-                        ("ZERODIVE_STT_BACKUP", "openrouter:inworld/x"), ("ZERODIVE_STT_FINAL", "")):
+    for name, value in (("OPENROUTER_API_KEY", "k"), ("MISTRAL_API_KEY", ""), ("SIGHTLINE_STT", "openrouter:inworld/x-realtime"),
+                        ("SIGHTLINE_STT_BACKUP", "openrouter:inworld/x"), ("SIGHTLINE_STT_FINAL", "")):
         monkeypatch.setitem(models.CONFIG, name, value)
     found = voice.services()
     assert found["live"].model == "inworld/x-realtime" and found["backup"].model == "inworld/x" and not found["careful"]
@@ -510,13 +510,13 @@ def test_a_transcriber_chosen_in_the_window_is_the_only_one_that_hears(monkeypat
 
 
 def test_without_a_key_this_pc_writes_down_speech(monkeypatch):
-    from zerodive import voice
+    from sightline import voice
     monkeypatch.setattr(models, "EARS", {})
     monkeypatch.setattr(voice, "EARS", models.EARS)
-    for name in ("OPENROUTER_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "ZERODIVE_STT", "ZERODIVE_STT_BACKUP", "ZERODIVE_STT_FINAL"):
+    for name in ("OPENROUTER_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY", "GROQ_API_KEY", "SIGHTLINE_STT", "SIGHTLINE_STT_BACKUP", "SIGHTLINE_STT_FINAL"):
         monkeypatch.setitem(models.CONFIG, name, "")
     assert isinstance(voice.services()["careful"], voice.OnPC) and models.ears() == models.PC_EARS
-    monkeypatch.setitem(models.CONFIG, "ZERODIVE_STT", "openrouter:a/b")            # chosen, but its key is missing
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_STT", "openrouter:a/b")            # chosen, but its key is missing
     assert not any(voice.services().values()) and models.ears() == "openrouter:a/b"        # this PC never takes over by itself
     assert not any(voice.services("openrouter:a/b").values())                      # trying that one must say so instead
     monkeypatch.setitem(models.CONFIG, "OPENROUTER_API_KEY", "k")
@@ -529,7 +529,7 @@ def test_without_a_key_this_pc_writes_down_speech(monkeypatch):
 
 def test_a_damaged_speech_model_is_not_used(monkeypatch, tmp_path):
     import contextlib
-    from zerodive import voice
+    from sightline import voice
 
     class Answer:
         raise_for_status = lambda self: None

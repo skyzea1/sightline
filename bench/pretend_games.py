@@ -1,4 +1,4 @@
-"""Small games that exist only in memory, to see whether ZeroDive learns: no window, no mouse, and a clock that runs as fast as the PC can.
+"""Small games that exist only in memory, to see whether Sightline learns: no window, no mouse, and a clock that runs as fast as the PC can.
 
     python bench/pretend_games.py catch 8        lets the chosen AI model learn one of them (this uses the API key and costs a few cents)
 """
@@ -189,9 +189,9 @@ GAMES = {"jump": Jump, "catch": Catch, "pop": Pop}
 
 def main() -> int:
     import json
-    from zerodive.blocks import check
-    from zerodive.learn import SCORE, Book, Learner, play
-    from zerodive.models import Model, load_env
+    from sightline.blocks import check
+    from sightline.learn import SCORE, Book, Learner, play
+    from sightline.models import Model, load_env
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     which, rounds = sys.argv[1], int(sys.argv[2])
     load_env()

@@ -9,10 +9,10 @@ import pytest
 from test_early import bar  # noqa: F401 - a fixture
 from test_goal import make  # noqa: F401 - a fixture
 from test_quick import LOUD, QUIET, FakeLive, ear_with
-from zerodive.agent import TOO_EARLY, complete, first_steps
-from zerodive.app import Sofar
-from zerodive.runner import Denied, Result
-from zerodive.voice import Sentence
+from sightline.agent import TOO_EARLY, complete, first_steps
+from sightline.app import Sofar
+from sightline.runner import Denied, Result
+from sightline.voice import Sentence
 
 
 @pytest.mark.parametrize("said, paused, steps", [
@@ -290,7 +290,7 @@ def test_a_half_done_request_does_not_begin_again(agent):
 
 def test_claude_code_is_the_window_of_claude(monkeypatch):
     from types import SimpleNamespace
-    from zerodive import runner
+    from sightline import runner
     open_now = [SimpleNamespace(hwnd=1, title="Voice transcription", exe="claude.exe", cls=""), SimpleNamespace(hwnd=2, title="Home", exe="visual studio.exe", cls="")]
     monkeypatch.setattr(runner.desktop, "windows", lambda minimized=False: open_now)
     assert runner.Runner.window("Claude Code").hwnd == 1 and runner.Runner.window("Cloud Code") is None

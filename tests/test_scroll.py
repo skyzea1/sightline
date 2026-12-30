@@ -4,13 +4,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from zerodive import hands as hands_module
-from zerodive import runner as runner_module
-from zerodive.eyes import Control, Pane, Scene
-from zerodive.hands import Hands
-from zerodive.runner import Runner
-from zerodive.script import BadLine, Target, parse
-from zerodive.system import MAC
+from sightline import hands as hands_module
+from sightline import runner as runner_module
+from sightline.eyes import Control, Pane, Scene
+from sightline.hands import Hands
+from sightline.runner import Runner
+from sightline.script import BadLine, Target, parse
+from sightline.system import MAC
 
 WINDOW = (0, 0, 1000, 800)
 LIST = (0, 100, 300, 700)            # a list at the left; the middle of the window does not scroll
@@ -165,7 +165,7 @@ def test_a_short_way_takes_less_time(monkeypatch):
 
 @pytest.mark.skipif(MAC, reason="Windows only")
 def test_a_mouse_for_the_left_hand(monkeypatch):
-    from zerodive import win_input
+    from sightline import win_input
     flags = lambda name: [win_input.button(name, down, 0, 0).mi.flags for down in (True, False)]
     left, right, middle = flags("left"), flags("right"), flags("middle")
     monkeypatch.setattr(win_input, "swapped", lambda: not win_input.win32.user32.GetSystemMetrics(23))
@@ -174,5 +174,5 @@ def test_a_mouse_for_the_left_hand(monkeypatch):
 
 @pytest.mark.skipif(MAC, reason="Windows only")
 def test_our_own_text_is_not_the_user_typing():
-    from zerodive import win_input
+    from sightline import win_input
     assert 0xE7 not in win_input._TYPED and ord("A") in win_input._TYPED

@@ -10,13 +10,13 @@ import sys
 import time
 from pathlib import Path
 
-os.environ["ZERODIVE_SHOW_IN_CAPTURE"] = "1" if len(sys.argv) > 1 else "0"
+os.environ["SIGHTLINE_SHOW_IN_CAPTURE"] = "1" if len(sys.argv) > 1 else "0"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import real_model  # noqa: E402,F401  (leaves out the titles of other windows)
 from accuracy import Bench, events  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.overlay import Overlay  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.overlay import Overlay  # noqa: E402
 
 
 def main() -> int:

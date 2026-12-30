@@ -1,6 +1,6 @@
-"""Can ZeroDive play a rhythm game that it has never seen? No AI involved.
+"""Can Sightline play a rhythm game that it has never seen? No AI involved.
 
-A small game runs in a process of its own with a random map. It scores the real mouse and keys itself, and ZeroDive gets only the screen.
+A small game runs in a process of its own with a random map. It scores the real mouse and keys itself, and Sightline gets only the screen.
 Don't touch the mouse while it runs. Press Esc to stop.
 
     python bench/rhythm_game.py                 rings with keys, rings with the mouse button, lanes
@@ -24,9 +24,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bench"))
-from zerodive import win32  # noqa: E402
+from sightline import win32  # noqa: E402
 
-W, H, TITLE = 1024, 768, "ZeroDive rhythm test"
+W, H, TITLE = 1024, 768, "Sightline rhythm test"
 LEVELS = {"easy": (1.3, 0.62, 52, 330), "normal": (0.9, 0.42, 44, 460), "hard": (0.6, 0.28, 38, 640)}      # ring time, beat, radius, speed of the lanes
 KEYS = {"rings": "zx", "mouse": "", "lanes": "dfjk"}
 
@@ -200,7 +200,7 @@ def play(kind: str, seed: int, level: str, task: str = "") -> None:
     eyes, hands = Eyes(), Hands()
     runner = Runner(eyes, hands, confirm=lambda t: False)
     wait_for_idle()
-    out = Path(tempfile.mkdtemp(prefix="zerodive-rhythm-")) / "score.json"
+    out = Path(tempfile.mkdtemp(prefix="sightline-rhythm-")) / "score.json"
     job = subprocess.Popen([sys.executable, __file__, "--game", kind, str(seed), level, str(out), *(["--wait"] if task else [])])
     try:
         end = time.perf_counter() + 15
@@ -211,7 +211,7 @@ def play(kind: str, seed: int, level: str, task: str = "") -> None:
         if not win32.activate(win.hwnd):
             raise SystemExit("NOT RUN: the game could not come to the front")
         if task:
-            from zerodive import agent, models
+            from sightline import agent, models
             models.load_env()
             model = models.Model("")
             only(hands, TITLE)

@@ -1,6 +1,6 @@
 """Screen reader support: the real window, used with keys only, while another program listens the way Narrator does.
 
-python bench/reader_test.py        It sends keys only to ZeroDive's own window, plays no sound and needs no key and no model.
+python bench/reader_test.py        It sends keys only to Sightline's own window, plays no sound and needs no key and no model.
 """
 import json
 import os
@@ -35,13 +35,13 @@ sys.stdin.read()
 
 
 def main() -> int:
-    from zerodive import app as app_module
-    from zerodive import models, win32
-    folder = Path(tempfile.mkdtemp(prefix="zerodive-reader-"))
+    from sightline import app as app_module
+    from sightline import models, win32
+    folder = Path(tempfile.mkdtemp(prefix="sightline-reader-"))
     models.CONFIG.clear()
     models.ENV, models.SETTINGS, app_module.SETTINGS = folder / ".env", folder / "scale.json", folder / "window.json"
     app_module.SETTINGS.write_text('{"place": [420, 420], "speaker": false}')
-    win32.hotkey = lambda *_a: None                # a ZeroDive that is open keeps its keys
+    win32.hotkey = lambda *_a: None                # a Sightline that is open keeps its keys
     checks, heard = [], []
     app = app_module.App(None, "I need an AI model first. Right-click this bar, choose a provider and paste its key.", voice=False)
     panel = app.panel
@@ -121,7 +121,7 @@ def main() -> int:
             key("<Escape>")
             check("and out of the settings, back to the other program", not panel.shown and not app.typing and wait(lambda: win32.pid_of(win32.foreground()) not in win32.OWN_PIDS), win32.foreground())
             n, got = len(heard), []
-            asking = threading.Thread(target=lambda: got.append(app._confirm('ZeroDive wants to type\nin "Terminal"\nwinget install vlc\n\nAllow it?')))
+            asking = threading.Thread(target=lambda: got.append(app._confirm('Sightline wants to type\nin "Terminal"\nwinget install vlc\n\nAllow it?')))
             asking.start()
             check("a question is read with all of the command", wait(lambda: any("winget install vlc" in x and "Yes or no" in x for x in heard[n:])), heard[n:])
             on_ui(app._call_keyboard)

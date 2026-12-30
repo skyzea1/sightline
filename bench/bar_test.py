@@ -10,22 +10,22 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import app as app_module  # noqa: E402
-from zerodive import win32  # noqa: E402
-from zerodive.agent import Outcome  # noqa: E402
-from zerodive.allow import ALWAYS  # noqa: E402
-from zerodive.hands import Interrupted  # noqa: E402
+from sightline import app as app_module  # noqa: E402
+from sightline import win32  # noqa: E402
+from sightline.agent import Outcome  # noqa: E402
+from sightline.allow import ALWAYS  # noqa: E402
+from sightline.hands import Interrupted  # noqa: E402
 
 
 def main() -> int:
-    app_module.SETTINGS = Path(tempfile.mkdtemp(prefix="zerodive-bar-")) / "window.json"
+    app_module.SETTINGS = Path(tempfile.mkdtemp(prefix="sightline-bar-")) / "window.json"
     start, checks, asked, forced = win32.cursor(), [], [], []
     while win32.idle_seconds() < 5:      # let the person at the PC finish first
         time.sleep(0.5)
-    # Not on top of a ZeroDive that the person has open: these clicks and keys must not reach it.
+    # Not on top of a Sightline that the person has open: these clicks and keys must not reach it.
     app_module.SETTINGS.write_text('{"place": [420, 420]}')
-    if any(w.title == "ZeroDive" and w.rect[0] < 1100 and w.rect[2] > 200 and w.rect[1] < 900 and w.rect[3] > 300 for w in win32.windows()):
-        raise SystemExit("NOT RUN: ZeroDive is open where this test needs the room")
+    if any(w.title == "Sightline" and w.rect[0] < 1100 and w.rect[2] > 200 and w.rect[1] < 900 and w.rect[3] > 300 for w in win32.windows()):
+        raise SystemExit("NOT RUN: Sightline is open where this test needs the room")
     app = app_module.App(None, voice=False)
     submit = app.submit
     app.submit = lambda text, **_: asked.append(text)
@@ -62,10 +62,10 @@ def main() -> int:
     shown = lambda: bool(user.IsWindowVisible(ctypes.c_void_p(app.parts[2])))
 
     def busy_checks():
-        """The buttons during a task: ZeroDive types into another program, and clicks a button that lies under the bar."""
-        folder = Path(tempfile.mkdtemp(prefix="zerodive-other-"))
+        """The buttons during a task: Sightline types into another program, and clicks a button that lies under the bar."""
+        folder = Path(tempfile.mkdtemp(prefix="sightline-other-"))
         code = ("import ctypes; ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))\n"
-                "import tkinter as t, pathlib as p; r=t.Tk(); r.title('ZeroDive test other'); "
+                "import tkinter as t, pathlib as p; r=t.Tk(); r.title('Sightline test other'); "
                 f"r.geometry('{app.wide + 60}x220+{app.x - 30}+{app.y - 34}'); d=p.Path(r'{folder}'); n=[0]\n"
                 "def hit(): n[0]+=1; (d/'hits').write_text(str(n[0]))\n"
                 "t.Button(r, text='Under the bar', command=hit).place(x=0, y=0, relwidth=1, height=100)\n"
@@ -75,7 +75,7 @@ def main() -> int:
         read = lambda name: (folder / name).read_text() if (folder / name).exists() else ""
         try:
             end = time.perf_counter() + 10
-            while not (box := next((x for x in win32.windows() if x.title == "ZeroDive test other"), None)) and time.perf_counter() < end:
+            while not (box := next((x for x in win32.windows() if x.title == "Sightline test other"), None)) and time.perf_counter() < end:
                 time.sleep(0.05)
             time.sleep(0.5)
             win32.activate(box.hwnd)
@@ -130,13 +130,13 @@ def main() -> int:
             click(*middle(app.button_mic))
             check("busy: and back", app.busy and app.ear.on)
             check("busy: the program in front keeps the keyboard", win32.foreground() == box.hwnd)
-            click(app.x + 90 * u, app.y + app.high / 2)       # the user types in the bar while ZeroDive types elsewhere
+            click(app.x + 90 * u, app.y + app.high / 2)       # the user types in the bar while Sightline types elsewhere
             written = read("text")
             check("busy: a click in the bar brings the keyboard there", win32.foreground() == app.hwnd and app.typing > 0)
             keys("ZZZZ ZZZZ")
             time.sleep(1.5)
             check("busy: what the user types is in the bar and not in the program", app.entry.get().lower() == "zzzz zzzz" and "z" not in read("text").lower(), f"{app.entry.get()!r}")
-            check("busy: ZeroDive waits meanwhile", len(read("text")) - len(written) < 6, f"{len(written)} -> {len(read('text'))}")
+            check("busy: Sightline waits meanwhile", len(read("text")) - len(written) < 6, f"{len(written)} -> {len(read('text'))}")
             keys("\x1b")
             time.sleep(0.3)
             keys("\x1b")
@@ -149,7 +149,7 @@ def main() -> int:
                 time.sleep(0.05)
             time.sleep(0.2)
             check("busy: nothing typed was lost", read("text") == "ab" * 100, f"{len(read('text'))} of 200 {stopped}")
-            check("busy: ZeroDive can click what is under the bar", read("hits") == "3", f"{read('hits')} of 3")
+            check("busy: Sightline can click what is under the bar", read("hits") == "3", f"{read('hits')} of 3")
             x, y = win32.cursor()
             check("busy: the pointer comes back to the bar", abs(x - rest[0]) < 3 and abs(y - rest[1]) < 3, f"{rest} -> {(x, y)}, {stopped}")
             move(app.x + app.wide / 2, app.y + app.high / 2)
@@ -227,7 +227,7 @@ def main() -> int:
             def permission(answer, choices="\n\nAllow it?"):
                 """Ask like the agent does, answer like a user does."""
                 got = []
-                asking = threading.Thread(target=lambda: got.append(app._confirm('ZeroDive wants to click "Send"\nin "Mail"' + choices)))
+                asking = threading.Thread(target=lambda: got.append(app._confirm('Sightline wants to click "Send"\nin "Mail"' + choices)))
                 asking.start()
                 time.sleep(0.4)
                 answer()
@@ -281,7 +281,7 @@ def main() -> int:
     driver.start()
     app.root.mainloop()
     driver.join(5)
-    check("the X closes ZeroDive", not forced and app.closing)
+    check("the X closes Sightline", not forced and app.closing)
     user.SetCursorPos(*start)
     print(f"TOTAL {sum(checks)}/{len(checks)}")
     return 0 if len(checks) == 44 and all(checks) else 1

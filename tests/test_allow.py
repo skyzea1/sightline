@@ -1,13 +1,13 @@
 """Permission that lasts for a task. The first sentences are what the user really said."""
 import pytest
 
-from zerodive.allow import ALWAYS, KINDS, Allowed, Heard, kinds
-from zerodive.runner import RISKY, Runner
-from zerodive.script import parse
-from zerodive.voice import permission
+from sightline.allow import ALWAYS, KINDS, Allowed, Heard, kinds
+from sightline.runner import RISKY, Runner
+from sightline.script import parse
+from sightline.voice import permission
 
 BRAVE = "brave.exe"
-RESET = 'ZeroDive wants to click "Reset"\nin "Typing Test - Brave"'
+RESET = 'Sightline wants to click "Reset"\nin "Typing Test - Brave"'
 
 
 @pytest.mark.parametrize("words", [
@@ -208,7 +208,7 @@ def test_not_asking_never_covers_money():
 @pytest.mark.parametrize("task, tabs, asked", [("Close the others", 8, 0), ("Close all except the one with 64 tabs", 8, 0), ("Close all except the one with 64 tabs", 64, 1)])
 def test_a_big_window_that_may_be_the_spared_one_is_still_asked_for(monkeypatch, task, tabs, asked):
     from types import SimpleNamespace as N
-    from zerodive import runner as module
+    from sightline import runner as module
     r, questions = Runner.__new__(Runner), []
     r.allowed, r.refused, r.task = Allowed(), set(), task
     r.allowed.answer(ALWAYS, {"close"}, BRAVE)

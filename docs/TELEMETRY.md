@@ -1,6 +1,6 @@
 # Telemetry Status Bar & Popovers
 
-When enabled (**Settings → Advanced & API settings → Show session stats**, default `On`), a blended dark status bar appears at the bottom of the ZeroDive card with three interactive pill buttons:
+When enabled (**Settings → Advanced & API settings → Show session stats**, default `On`), a blended dark status bar appears at the bottom of the Sightline card with three interactive pill buttons:
 
 | Pill | Summary Shown | Popover Breakdown |
 |---|---|---|

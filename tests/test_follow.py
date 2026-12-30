@@ -5,11 +5,11 @@ from types import SimpleNamespace
 import pytest
 
 from test_goal import Hands, make  # noqa: F401 - make is a fixture
-from zerodive import agent as agent_module
-from zerodive.agent import NEW_WORDS, STOPPED, simple_command
-from zerodive.app import App
-from zerodive.runner import Result
-from zerodive.voice import means_halt, means_stop
+from sightline import agent as agent_module
+from sightline.agent import NEW_WORDS, STOPPED, simple_command
+from sightline.app import App
+from sightline.runner import Result
+from sightline.voice import means_halt, means_stop
 
 
 @pytest.mark.parametrize("said", ["Okay, stop it. You can stop.", "Okay, you can stop the test now.", "Stop!", "Please stop playing.", "I said stop.",

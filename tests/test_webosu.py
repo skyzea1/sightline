@@ -5,8 +5,8 @@ import pytest
 
 from test_follow import app  # noqa: F401
 from test_goal import control, make  # noqa: F401
-from zerodive import webosu
-from zerodive.result import Result
+from sightline import webosu
+from sightline.result import Result
 
 
 def game(make):

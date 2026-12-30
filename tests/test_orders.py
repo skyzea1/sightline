@@ -5,13 +5,13 @@ import pytest
 
 from test_follow import app  # noqa: F401 - app is a fixture
 from test_goal import make  # noqa: F401 - make is a fixture
-from zerodive import agent, runner
-from zerodive.aim import requested, strays
-from zerodive.eyes import Control, Scene
-from zerodive.runner import Result, Runner
-from zerodive.script import parse, whole
-from zerodive.system import desktop
-from zerodive.voice import chat_wish
+from sightline import agent, runner
+from sightline.aim import requested, strays
+from sightline.eyes import Control, Scene
+from sightline.runner import Result, Runner
+from sightline.script import parse, whole
+from sightline.system import desktop
+from sightline.voice import chat_wish
 
 AIMLAB = desktop.Window(5, "aimlab_tb", "UnityWndClass", 50, "AimLab_tb.exe", (0, 0, 1920, 1080))
 BRAVE = desktop.Window(7, "wosu! - Brave", "Chrome_WidgetWin_1", 70, "brave.exe", (0, 0, 1000, 700))
@@ -147,7 +147,7 @@ def test_no_other_training_is_begun(task, name, stray):
 
 
 def test_windows_on_top_of_the_game_are_left_out(monkeypatch):
-    from zerodive import reflex
+    from sightline import reflex
     rects = {1: (0, 0, 1920, 1080), 2: (1240, 20, 1900, 900), 5: AIMLAB.rect, 9: (0, 0, 500, 500)}
     monkeypatch.setattr(reflex.desktop, "windows", lambda *a, **k: [SimpleNamespace(hwnd=h) for h in rects])
     monkeypatch.setattr(reflex.desktop, "frame_rect", rects.get)

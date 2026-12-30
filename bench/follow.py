@@ -10,9 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models  # noqa: E402
-from zerodive.agent import COORDS, SYSTEM, Agent, Outcome, Turn  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models  # noqa: E402
+from sightline.agent import COORDS, SYSTEM, Agent, Outcome, Turn  # noqa: E402
 
 GOAL = "Play the Human Benchmark Chimp Test, starting it and clicking the numbered squares in order each level as far as I can go, then report the result"
 TEST = '''Window in front: "Human Benchmark - Chimp Test - Brave" (brave.exe)

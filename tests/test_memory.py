@@ -8,13 +8,13 @@ import pytest
 
 from test_goal import control, make  # noqa: F401
 from test_scroll import ROWS, shop  # noqa: F401
-from zerodive import runner as runner_module
-from zerodive.agent import COMPACT, Agent, Outcome, tokens
-from zerodive.eyes import Scene
-from zerodive.models import IncompleteReply, ModelError
-from zerodive.recall import Recall
-from zerodive.runner import Miss, Result, Runner
-from zerodive.script import Target
+from sightline import runner as runner_module
+from sightline.agent import COMPACT, Agent, Outcome, tokens
+from sightline.eyes import Scene
+from sightline.models import IncompleteReply, ModelError
+from sightline.recall import Recall
+from sightline.runner import Miss, Result, Runner
+from sightline.script import Target
 
 HEAD = "All the words in the window, also what is scrolled out of sight:\n"
 LETTER = HEAD + "Letter\nName: Ada Example\nTown: Oslo\nPhone: 555-0100"

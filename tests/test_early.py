@@ -1,4 +1,4 @@
-"""An app opens while the user is still speaking, and the stop button ends everything but ZeroDive."""
+"""An app opens while the user is still speaking, and the stop button ends everything but Sightline."""
 import queue
 import time
 from types import SimpleNamespace
@@ -8,11 +8,11 @@ import pytest
 
 from test_goal import make  # noqa: F401 - make is a fixture
 from test_quick import LOUD, QUIET, ear_with
-from zerodive import agent as agent_module
-from zerodive.agent import Opened, early_motion, opens_first
-from zerodive.app import FORGET, App, Early
-from zerodive.runner import Apps, Result
-from zerodive.voice import Sentence
+from sightline import agent as agent_module
+from sightline.agent import Opened, early_motion, opens_first
+from sightline.app import FORGET, App, Early
+from sightline.runner import Apps, Result
+from sightline.voice import Sentence
 
 
 @pytest.mark.parametrize("said, paused, app", [
@@ -60,7 +60,7 @@ def test_its_own_voice_opens_nothing(monkeypatch):
     ear, got, _, _ = ear_with(whole("Open Brave and"), monkeypatch)
     ear.quick = lambda sound, names, wanted: "Open Brave and"
     ear.peeked = lambda text, paused: pytest.fail("it obeyed itself")
-    ear.zerodive_says("Open Brave and look")
+    ear.sightline_says("Open Brave and look")
     ear.feed(np.concatenate([LOUD(0.8), QUIET(1.0)]))
     assert ear._peeking is None
 
@@ -126,7 +126,7 @@ def test_the_bar_opens_a_known_app_only_when_it_is_idle(bar):
     assert bar.jobs.empty()
 
 
-def test_stop_ends_the_task_and_not_zerodive(bar):
+def test_stop_ends_the_task_and_not_sightline(bar):
     bar.busy = True
     bar.jobs.put(("next", "", None, True))
     bar.stop()
@@ -320,7 +320,7 @@ def test_nobody_is_asked_when_nothing_can_begin_or_credit_is_gone(bar, monkeypat
 
 
 def test_the_model_on_this_pc_hears_nothing_unless_it_is_chosen(bar, monkeypatch):
-    from zerodive import models, voice
+    from sightline import models, voice
     monkeypatch.setitem(models.CONFIG, "OPENROUTER_API_KEY", "k")
     bar.heard = bar._warm = bar._log_speech = bar._not_heard = lambda *a, **k: None
     monkeypatch.setattr(voice.OnPC, "__call__", lambda *a, **k: pytest.fail("the model on this PC was used"))

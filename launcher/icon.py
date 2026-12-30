@@ -1,6 +1,6 @@
-"""Draws the ZeroDive logo: heavy geometric letters with slanted cuts, black on white.
+"""Draws the Sightline logo: heavy geometric letters with slanted cuts, black on white.
 
-Makes zerodive/zerodive.ico (both words, or only the Z where that would be too small to read) and launcher/logo.png.
+Makes sightline/sightline.ico (both words, or only the Z where that would be too small to read) and launcher/logo.png.
 """
 from pathlib import Path
 
@@ -122,5 +122,5 @@ def banner(wide: int = 1200) -> Image.Image:
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent
     frames = [tile(s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
-    frames[-1].save(here.parent / "zerodive" / "zerodive.ico", append_images=frames[:-1], sizes=[f.size for f in frames])
+    frames[-1].save(here.parent / "sightline" / "sightline.ico", append_images=frames[:-1], sizes=[f.size for f in frames])
     banner().save(here / "logo.png", optimize=True)

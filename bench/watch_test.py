@@ -14,12 +14,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import only, wait_for_idle  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
-from zerodive.runner import CONSOLES, Runner  # noqa: E402
-from zerodive.script import parse  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
+from sightline.runner import CONSOLES, Runner  # noqa: E402
+from sightline.script import parse  # noqa: E402
 
 FORM = r"""
 param($title, $kind)
@@ -59,7 +59,7 @@ $f.Add_Shown({ $f.Activate() })
 
 def main() -> int:
     CONSOLES.discard("powershell.exe")       # it only shows our test window here; typing into it runs nothing
-    folder = Path(tempfile.mkdtemp(prefix="zerodive-watch-"))
+    folder = Path(tempfile.mkdtemp(prefix="sightline-watch-"))
     script = folder / "form.ps1"
     script.write_text(FORM, "utf-8")
     kids, results = [], []

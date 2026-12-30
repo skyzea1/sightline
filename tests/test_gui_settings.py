@@ -1,29 +1,29 @@
 """Tests for GUI-managed settings (.env persistence without manual editing) and frozen asset resolution."""
 from __future__ import annotations
 
-from zerodive import look, models
+from sightline import look, models
 
 
 def test_save_and_unset_env(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
     monkeypatch.setattr(models, "ENV", env_file)
     monkeypatch.setattr(models, "CONFIG", {})
-    models.save_env("ZERODIVE_VISION", "always")
-    assert models.CONFIG["ZERODIVE_VISION"] == "always"
-    assert "ZERODIVE_VISION=always" in env_file.read_text(encoding="utf-8")
+    models.save_env("SIGHTLINE_VISION", "always")
+    assert models.CONFIG["SIGHTLINE_VISION"] == "always"
+    assert "SIGHTLINE_VISION=always" in env_file.read_text(encoding="utf-8")
 
-    models.save_env("ZERODIVE_API_KEY", "sk-test-123")
-    assert models.CONFIG["ZERODIVE_API_KEY"] == "sk-test-123"
+    models.save_env("SIGHTLINE_API_KEY", "sk-test-123")
+    assert models.CONFIG["SIGHTLINE_API_KEY"] == "sk-test-123"
 
-    models.unset_env("ZERODIVE_API_KEY")
-    assert "ZERODIVE_API_KEY" not in models.CONFIG
-    assert "ZERODIVE_API_KEY" not in env_file.read_text(encoding="utf-8")
-    assert "ZERODIVE_VISION=always" in env_file.read_text(encoding="utf-8")
+    models.unset_env("SIGHTLINE_API_KEY")
+    assert "SIGHTLINE_API_KEY" not in models.CONFIG
+    assert "SIGHTLINE_API_KEY" not in env_file.read_text(encoding="utf-8")
+    assert "SIGHTLINE_VISION=always" in env_file.read_text(encoding="utf-8")
 
 
 def test_bundle_assets_exist():
-    assert (models.BUNDLE / "zerodive" / "silero_vad_v6.onnx").exists()
-    assert (models.BUNDLE / "zerodive" / "zerodive.ico").exists()
+    assert (models.BUNDLE / "sightline" / "silero_vad_v6.onnx").exists()
+    assert (models.BUNDLE / "sightline" / "sightline.ico").exists()
     assert len(list((models.BUNDLE / "skills").glob("*.game.json"))) >= 10
     assert look.GEAR in look._APPLE
 
@@ -48,7 +48,7 @@ def test_fireworks_model_names(monkeypatch):
 def test_updater_version_and_sha(tmp_path, monkeypatch):
     import hashlib
     import pytest
-    from zerodive import updater
+    from sightline import updater
 
     assert updater.is_newer("v1.0.2", "v1.0.1") is True
     assert updater.is_newer("v1.0.1", "v1.0.1") is False
@@ -57,8 +57,8 @@ def test_updater_version_and_sha(tmp_path, monkeypatch):
 
     payload = b"fake-exe-bytes"
     good_sha = hashlib.sha256(payload).hexdigest()
-    assert updater.parse_sha256sums(f"{good_sha}  ZeroDive.exe\n") == good_sha
-    assert updater.parse_sha256sums("notahash ZeroDive.exe\n") == ""
+    assert updater.parse_sha256sums(f"{good_sha}  Sightline.exe\n") == good_sha
+    assert updater.parse_sha256sums("notahash Sightline.exe\n") == ""
 
     class _FakeResp:
         def __init__(self, text="", data=b""):
@@ -72,23 +72,23 @@ def test_updater_version_and_sha(tmp_path, monkeypatch):
 
     info = updater.ReleaseInfo(
         tag="v1.0.9",
-        exe_url="https://github.com/skyzea1/zero-dive/releases/download/v1.0.9/ZeroDive.exe",
-        sums_url="https://github.com/skyzea1/zero-dive/releases/download/v1.0.9/SHA256SUMS.txt",
+        exe_url="https://github.com/skyzea1/sightline/releases/download/v1.0.9/Sightline.exe",
+        sums_url="https://github.com/skyzea1/sightline/releases/download/v1.0.9/SHA256SUMS.txt",
         size=len(payload),
-        page_url="https://github.com/skyzea1/zero-dive/releases/tag/v1.0.9",
+        page_url="https://github.com/skyzea1/sightline/releases/tag/v1.0.9",
     )
-    target = tmp_path / "ZeroDive.exe"
+    target = tmp_path / "Sightline.exe"
     target.write_bytes(b"old")
 
     # Valid hash succeeds
-    monkeypatch.setattr(updater.httpx, "get", lambda *a, **k: _FakeResp(text=f"{good_sha}  ZeroDive.exe\n"))
+    monkeypatch.setattr(updater.httpx, "get", lambda *a, **k: _FakeResp(text=f"{good_sha}  Sightline.exe\n"))
     monkeypatch.setattr(updater.httpx, "stream", lambda *a, **k: _FakeResp(data=payload))
     staged = updater.download_and_verify(info, target)
     assert staged.read_bytes() == payload
 
     # Tampered hash is rejected and staged file removed
     bad_sha = "0" * 64
-    monkeypatch.setattr(updater.httpx, "get", lambda *a, **k: _FakeResp(text=f"{bad_sha}  ZeroDive.exe\n"))
+    monkeypatch.setattr(updater.httpx, "get", lambda *a, **k: _FakeResp(text=f"{bad_sha}  Sightline.exe\n"))
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         updater.download_and_verify(info, target)
     assert not staged.exists()
@@ -102,11 +102,11 @@ def test_fireworks_levels_official():
 
 def test_updater_clean_env():
     import os
-    from zerodive import updater
+    from sightline import updater
 
     dirty = {
         "_MEIPASS2": r"C:\Temp\_MEI000026e82",
-        "_PYI_ARCHIVE_FILE": r"C:\ZeroDive.exe",
+        "_PYI_ARCHIVE_FILE": r"C:\Sightline.exe",
         "_PYI_PARENT_PROCESS_LEVEL": "1",
         "TCL_LIBRARY": r"C:\Temp\_MEI000026e82\tcl",
         "PATH": os.pathsep.join([r"C:\Temp\_MEI000026e82", r"C:\Windows\System32"]),
@@ -123,7 +123,7 @@ def test_updater_clean_env():
 
 
 def test_v106_features(tmp_path, monkeypatch):
-    from zerodive import natural, voice
+    from sightline import natural, voice
 
     # 1. Fireworks cached 4-level list in window.json must still refresh to official 6 levels
     monkeypatch.setitem(models.CONFIG, "FIREWORKS_API_KEY", "fw-test-key")
@@ -178,7 +178,7 @@ def test_v106_features(tmp_path, monkeypatch):
 
 
 def test_deepgram_stt_and_tts(monkeypatch):
-    from zerodive import voice
+    from sightline import voice
 
     assert "deepgram" in models.SPEECH
     assert models.TITLES["deepgram"] == "Deepgram"
@@ -199,7 +199,7 @@ def test_no_undefined_globals_in_core_modules():
     import builtins
     from pathlib import Path
 
-    root = Path(__file__).resolve().parents[1] / "zerodive"
+    root = Path(__file__).resolve().parents[1] / "sightline"
     for fname in ("cache.py", "secrets.py", "models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
         src_text = (root / fname).read_text(encoding="utf-8")
         tree = ast.parse(src_text, fname)
@@ -325,7 +325,7 @@ def test_no_undefined_globals_in_core_modules():
 
 def test_updater_versioned_portable_asset(tmp_path, monkeypatch):
     import hashlib
-    from zerodive import updater
+    from sightline import updater
 
     class _FakeResp:
         def __init__(self, json_data=None, text="", data=b""):
@@ -354,24 +354,24 @@ def test_updater_versioned_portable_asset(tmp_path, monkeypatch):
     good_sha = hashlib.sha256(payload).hexdigest()
     rel_json = {
         "tag_name": "v1.0.8",
-        "html_url": "https://github.com/skyzea1/zero-dive/releases/tag/v1.0.8",
+        "html_url": "https://github.com/skyzea1/sightline/releases/tag/v1.0.8",
         "body": "Notes",
         "assets": [
-            {"name": "ZeroDive-v1.0.8-Setup.exe", "size": 999, "browser_download_url": "https://github.com/skyzea1/zero-dive/releases/download/v1.0.8/ZeroDive-v1.0.8-Setup.exe"},
-            {"name": "ZeroDive-v1.0.8-Portable.exe", "size": len(payload), "browser_download_url": "https://github.com/skyzea1/zero-dive/releases/download/v1.0.8/ZeroDive-v1.0.8-Portable.exe"},
-            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/skyzea1/zero-dive/releases/download/v1.0.8/SHA256SUMS.txt"},
+            {"name": "Sightline-v1.0.8-Setup.exe", "size": 999, "browser_download_url": "https://github.com/skyzea1/sightline/releases/download/v1.0.8/Sightline-v1.0.8-Setup.exe"},
+            {"name": "Sightline-v1.0.8-Portable.exe", "size": len(payload), "browser_download_url": "https://github.com/skyzea1/sightline/releases/download/v1.0.8/Sightline-v1.0.8-Portable.exe"},
+            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/skyzea1/sightline/releases/download/v1.0.8/SHA256SUMS.txt"},
         ],
     }
-    monkeypatch.setattr(updater.httpx, "get", lambda url, **k: _FakeResp(json_data=rel_json) if "api.github.com" in url else _FakeResp(text=f"{good_sha}  ZeroDive-v1.0.8-Portable.exe\n"))
+    monkeypatch.setattr(updater.httpx, "get", lambda url, **k: _FakeResp(json_data=rel_json) if "api.github.com" in url else _FakeResp(text=f"{good_sha}  Sightline-v1.0.8-Portable.exe\n"))
     monkeypatch.setattr(updater.httpx, "stream", lambda *a, **k: _FakeResp(data=payload))
     info = updater.check()
-    assert info.exe_name == "ZeroDive-v1.0.8-Portable.exe"
-    staged = updater.download_and_verify(info, tmp_path / "ZeroDive.exe")
+    assert info.exe_name == "Sightline-v1.0.8-Portable.exe"
+    staged = updater.download_and_verify(info, tmp_path / "Sightline.exe")
     assert staged.read_bytes() == payload
 
 
 def test_stats_popover_placement_and_alignment():
-    from zerodive.app import App
+    from sightline.app import App
 
     screen = (0, 0, 1920, 1080)
     card_left, card_top, card_wide, card_high, stats_high = 700, 60, 420, 640, 34
@@ -403,7 +403,7 @@ def test_stats_popover_placement_and_alignment():
 
 
 def test_version_rollover_policy():
-    from zerodive import updater
+    from sightline import updater
 
     assert updater.is_valid_version("v0.9.9")
     assert updater.is_valid_version("v1.0.9")
@@ -419,7 +419,7 @@ def test_version_rollover_policy():
 
 
 def test_v110_lazy_ram_and_cursor_restore(monkeypatch):
-    from zerodive import eyes, hands, overlay
+    from sightline import eyes, hands, overlay
 
     # 1. Overlay and ControlReader must NOT spawn child processes on __init__ (0 idle RAM)
     ov = overlay.Overlay()
@@ -446,14 +446,14 @@ def test_v110_lazy_ram_and_cursor_restore(monkeypatch):
 
 
 def test_v111_chat_history_and_effective_foreground(tmp_path, monkeypatch):
-    from zerodive import hands, live
+    from sightline import hands, live
 
     # 1. Persistent chat history save / list / load / delete
     monkeypatch.setattr(models, "CHATS_DIR", tmp_path / "chats")
     assert models.list_chat_history() == []
     cid = models.save_chat_history(
         "20261230-120000",
-        [("you", "open youtube"), ("zerodive", "Opened YouTube.")],
+        [("you", "open youtube"), ("sightline", "Opened YouTube.")],
         [{"task": "open youtube", "status": "done", "answer": "Opened YouTube.", "did": ["open Edge"]}],
         {"turns": 1, "steps": 2},
     )
@@ -465,7 +465,7 @@ def test_v111_chat_history_and_effective_foreground(tmp_path, monkeypatch):
     models.delete_chat_history(cid)
     assert models.list_chat_history() == []
 
-    # 2. Observer._effective_foreground ignores ZeroDive's own windows (OWN_PIDS)
+    # 2. Observer._effective_foreground ignores Sightline's own windows (OWN_PIDS)
     class _FakeWin:
         def __init__(self, hwnd):
             self.hwnd = hwnd
@@ -489,7 +489,7 @@ def test_v111_chat_history_and_effective_foreground(tmp_path, monkeypatch):
 def test_v112_tts_decoding_and_model_aware_reasoning(monkeypatch):
     import struct
     import numpy as np
-    from zerodive import voice
+    from sightline import voice
 
     # 1. Streaming WAV with 0xFFFFFFFF data length (Deepgram/Speechmatics/AssemblyAI) decodes cleanly!
     samples = (np.linspace(-0.5, 0.5, 240, dtype="float32") * 32767).astype("<i2").tobytes()
@@ -537,7 +537,7 @@ def test_v112_tts_decoding_and_model_aware_reasoning(monkeypatch):
 
 def test_v113_entry_allows_click_edit_and_up_down():
     from types import SimpleNamespace
-    from zerodive.app import App
+    from sightline.app import App
 
     class _FakeEntry:
         def __init__(self, text):
@@ -568,7 +568,7 @@ def test_v113_entry_allows_click_edit_and_up_down():
 def test_v114_background_multitasking_tab_focus_and_status_clip(monkeypatch):
     import time
     from types import SimpleNamespace
-    from zerodive import app as app_mod, eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script
+    from sightline import app as app_mod, eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script
 
     # Fake windows: pinned browser (hwnd=200) in background while user is working in Antigravity (hwnd=900)
     win_edge = SimpleNamespace(hwnd=200, title="Other Tab - Microsoft Edge", exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(0, 0, 1200, 800), pid=222)
@@ -605,7 +605,7 @@ def test_v114_background_multitasking_tab_focus_and_status_clip(monkeypatch):
     h._until = time.perf_counter() + 30.0
     h._moving_until = time.perf_counter() + 30.0
     h.meddled = True
-    monkeypatch.setitem(models.CONFIG, "ZERODIVE_CURSOR_MODE", "keep")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "keep")
     monkeypatch.setattr(runner_mod.desktop, "foreground", lambda: 900)
     monkeypatch.setattr(runner_mod.desktop, "exists", lambda hw: hw in (200, 900))
     monkeypatch.setattr(runner_mod.desktop, "shown", lambda hw: hw in (200, 900))
@@ -650,11 +650,11 @@ def test_v114_background_multitasking_tab_focus_and_status_clip(monkeypatch):
 def test_v115_prompt_caching_context_compaction_and_tray():
     import json
     from types import SimpleNamespace
-    from zerodive import app as app_mod, cache
+    from sightline import app as app_mod, cache
 
     # 1. Prefix byte-stability & redundant screen suppression across consecutive steps
     hist = cache.ConversationHistory()
-    system = "Static ZeroDive system prompt. No volatile timestamps or window titles."
+    system = "Static Sightline system prompt. No volatile timestamps or window titles."
     s1_screen = "Window: Edge\n" + "\n".join(f"#{i} button Item {i}" for i in range(40))
     assert hist.dedup_screen(s1_screen) == s1_screen
     hist.append_turn(f"Task: fill form\nScreen now:\n{s1_screen}", 'type #1 "Alice"')
@@ -683,7 +683,7 @@ def test_v115_prompt_caching_context_compaction_and_tray():
     }
     # Fireworks: x-session-affinity header, NO cache_control
     fw_body, fw_hdr = cache.cache_adapter("fireworks", "accounts/fireworks/models/deepseek-v3", "https://api.fireworks.ai/inference/v1", base_body, session_id="abc123")
-    assert fw_hdr == {"x-session-affinity": "zerodive-abc123"}
+    assert fw_hdr == {"x-session-affinity": "sightline-abc123"}
     assert "cache_control" not in cache.deterministic_json(fw_body)
 
     # Anthropic: cache_control on system + penultimate message (messages[-2])
@@ -701,7 +701,7 @@ def test_v115_prompt_caching_context_compaction_and_tray():
 
     # OpenAI: prompt_cache_key
     oa_body, oa_hdr = cache.cache_adapter("openai", "gpt-5", "https://api.openai.com/v1", base_body, session_id="abc123")
-    assert oa_hdr == {} and oa_body.get("prompt_cache_key") == "zerodive-abc123"
+    assert oa_hdr == {} and oa_body.get("prompt_cache_key") == "sightline-abc123"
 
     # DeepSeek, Gemini, Moonshot, Groq, Custom (Ollama/LM Studio/vLLM): clean payload, zero extra headers/fields
     for prov, url in (
@@ -718,7 +718,7 @@ def test_v115_prompt_caching_context_compaction_and_tray():
         assert cb == base_body, f"{prov} mutated clean body"
 
     # Multi-provider custom schema supports per-provider cache_mode
-    cfg = {"ZERODIVE_CUSTOM_PROVIDERS": json.dumps([
+    cfg = {"SIGHTLINE_CUSTOM_PROVIDERS": json.dumps([
         {"name": "Local vLLM", "base_url": "http://localhost:8000/v1", "api_key": "", "cache_mode": "clean"},
         {"name": "Anthropic Relay", "base_url": "https://relay.example.com/v1", "api_key": "k", "cache_mode": "anthropic"},
     ])}
@@ -779,31 +779,31 @@ def test_v116_dpapi_secrets_ghost_cursor_and_release_notes(tmp_path, monkeypatch
     import importlib.util
     from pathlib import Path
     from types import SimpleNamespace
-    from zerodive import eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script, secrets
+    from sightline import eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script, secrets
 
     # 1. Encrypted DPAPI vault round-trip + seamless plaintext .env migration & stripping
     env_file = tmp_path / ".env"
     vault_file = secrets.vault_for(env_file)
     env_file.write_text(
-        "ZERODIVE_VISION=auto\n"
+        "SIGHTLINE_VISION=auto\n"
         "OPENAI_API_KEY=sk-proj-supersecret123456\n"
         "FIREWORKS_API_KEY=fw_live_abcdef987654321\n"
-        "ZERODIVE_BASE_URL=https://example.com/v1\n",
+        "SIGHTLINE_BASE_URL=https://example.com/v1\n",
         encoding="utf-8",
     )
-    monkeypatch.delenv("ZERODIVE_ENV_PLAINTEXT", raising=False)
+    monkeypatch.delenv("SIGHTLINE_ENV_PLAINTEXT", raising=False)
     monkeypatch.setattr(models, "ENV", env_file)
     monkeypatch.setattr(models, "CONFIG", {})
     models.load_env(env_file)
 
     assert models.CONFIG["OPENAI_API_KEY"] == "sk-proj-supersecret123456"
     assert models.CONFIG["FIREWORKS_API_KEY"] == "fw_live_abcdef987654321"
-    assert models.CONFIG["ZERODIVE_VISION"] == "auto"
+    assert models.CONFIG["SIGHTLINE_VISION"] == "auto"
     # Plaintext secrets must be stripped from .env and stored encrypted in secrets.dpapi
     env_after = env_file.read_text(encoding="utf-8")
     assert "sk-proj-supersecret123456" not in env_after
     assert "fw_live_abcdef987654321" not in env_after
-    assert "ZERODIVE_VISION=auto" in env_after
+    assert "SIGHTLINE_VISION=auto" in env_after
     assert vault_file.exists()
     vault_raw = vault_file.read_text(encoding="utf-8")
     assert "sk-proj-supersecret123456" not in vault_raw
@@ -847,8 +847,8 @@ def test_v116_dpapi_secrets_ghost_cursor_and_release_notes(tmp_path, monkeypatch
         def invoke_control(self, c, x=-1, y=-1):
             return True
 
-    monkeypatch.setitem(models.CONFIG, "ZERODIVE_CURSOR_MODE", "keep")
-    monkeypatch.setitem(models.CONFIG, "ZERODIVE_GHOST_CURSOR", "1")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "keep")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_GHOST_CURSOR", "1")
     monkeypatch.setattr(runner_mod.desktop, "exists", lambda hw: hw == 500)
     monkeypatch.setattr(runner_mod.desktop, "shown", lambda hw: hw == 500)
     monkeypatch.setattr(runner_mod.desktop, "foreground", lambda: 999)
@@ -860,7 +860,7 @@ def test_v116_dpapi_secrets_ghost_cursor_and_release_notes(tmp_path, monkeypatch
     assert [e[0] for e in ghost_events] == ["type", "click"]
 
     ghost_events.clear()
-    monkeypatch.setitem(models.CONFIG, "ZERODIVE_GHOST_CURSOR", "0")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_GHOST_CURSOR", "0")
     assert r.run(script.parse('type #10 "Bob"')).status == "ok"
     assert ghost_events == []
 
@@ -870,10 +870,76 @@ def test_v116_dpapi_secrets_ghost_cursor_and_release_notes(tmp_path, monkeypatch
     rn = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rn)
     sample_cl = "## [v1.1.6] - 2026-12-30\n\n### New Features\n- Virtual ghost cursor\n\n### Security\n- Windows DPAPI vault\n\n## [v1.1.5]\n- Older item\n"
-    sample_sha = "aaaa1111  ZeroDive-v1.1.6-Portable.exe\nbbbb2222  ZeroDive-v1.1.6-Setup.exe\n"
-    notes = rn.build_release_notes("v1.1.6", "v1.1.5", "skyzea1/zero-dive", sample_cl, sample_sha)
+    sample_sha = "aaaa1111  Sightline-v1.1.6-Portable.exe\nbbbb2222  Sightline-v1.1.6-Setup.exe\n"
+    notes = rn.build_release_notes("v1.1.6", "v1.1.5", "skyzea1/sightline", sample_cl, sample_sha)
     assert "### New Features" in notes and "### Security" in notes and "Older item" not in notes
-    assert "### Checksums (SHA-256)" in notes and "aaaa1111  ZeroDive-v1.1.6-Portable.exe" in notes
+    assert "### Checksums (SHA-256)" in notes and "aaaa1111  Sightline-v1.1.6-Portable.exe" in notes
     assert "### Downloads" not in notes
-    assert "%LOCALAPPDATA%\\ZeroDive" not in notes
-    assert "https://github.com/skyzea1/zero-dive/compare/v1.1.5...v1.1.6" in notes
+    assert "%LOCALAPPDATA%\\Sightline" not in notes
+    assert "https://github.com/skyzea1/sightline/compare/v1.1.5...v1.1.6" in notes
+
+
+def test_v200_rebrand_clean_and_legacy_migration(tmp_path, monkeypatch):
+    import re
+    import warnings
+    from pathlib import Path
+    from sightline import models, secrets
+
+    # 1. Verify branded icons exist and have valid binary signatures
+    root_repo = Path(__file__).resolve().parents[1]
+    ico = root_repo / "sightline" / "sightline.ico"
+    logo = root_repo / "launcher" / "logo.png"
+    assert ico.exists() and ico.read_bytes()[:4] == b"\x00\x00\x01\x00"
+    assert logo.exists() and logo.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # 2. Verify seamless first-startup migration from legacy %LOCALAPPDATA%\ZeroDive -> %LOCALAPPDATA%\Sightline
+    legacy_dir = tmp_path / "ZeroDive"
+    new_dir = tmp_path / "Sightline"
+    legacy_dir.mkdir()
+    (legacy_dir / ".env").write_text("ZERODIVE_VISION=always\nZERODIVE_MEMORY=128000\n", encoding="utf-8")
+    (legacy_dir / "window.json").write_text('{"brain":{"model":"openai:gpt-5"}}', encoding="utf-8")
+    (legacy_dir / "chats").mkdir()
+    (legacy_dir / "chats" / "old.json").write_text('{"id":"old"}', encoding="utf-8")
+    # Create a legacy DPAPI vault entry using legacy ZeroDive entropy on Windows (or vault600 on POSIX)
+    if hasattr(secrets, "_protect_with"):
+        legacy_blob = secrets._protect_with("sk-legacy-migrated-987654", secrets._LEGACY_ENTROPY)
+    else:
+        legacy_blob = secrets.protect("sk-legacy-migrated-987654")
+    (legacy_dir / "secrets.dpapi").write_text(f'{{"OPENAI_API_KEY": "{legacy_blob}"}}\n', encoding="utf-8")
+
+    migrated = models.migrate_legacy_data(new_dir, legacy_dir)
+    assert migrated is True
+    assert (new_dir / ".env").exists() and (new_dir / "window.json").exists()
+    assert (new_dir / "chats" / "old.json").exists()
+
+    monkeypatch.setattr(models, "ENV", new_dir / ".env")
+    monkeypatch.setattr(models, "CONFIG", {})
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        models.load_env(new_dir / ".env")
+    assert any(issubclass(w.category, DeprecationWarning) for w in caught)
+    assert models.CONFIG["SIGHTLINE_VISION"] == "always"
+    assert models.CONFIG["SIGHTLINE_MEMORY"] == "128000"
+    assert models.CONFIG["OPENAI_API_KEY"] == "sk-legacy-migrated-987654"
+
+    # 3. Leftover brand scan across core code, launcher, installer, scripts & workflows
+    leftover_re = re.compile(r"zerodive|zero-dive", re.I)
+    allowed_legacy = {
+        "sightline/models.py",
+        "sightline/secrets.py",
+    }
+    bad: list[str] = []
+    for folder in ("sightline", "launcher", "installer", "scripts", ".github/workflows"):
+        base = root_repo / folder
+        if not base.exists():
+            continue
+        for f in base.rglob("*"):
+            if not f.is_file() or f.suffix.lower() not in (".py", ".cs", ".cmd", ".iss", ".yml", ".yaml"):
+                continue
+            rel = f.relative_to(root_repo).as_posix()
+            if rel in allowed_legacy:
+                continue
+            txt = f.read_text(encoding="utf-8", errors="ignore")
+            if leftover_re.search(txt):
+                bad.append(rel)
+    assert bad == [], f"Unexpected legacy ZeroDive references in: {bad}"

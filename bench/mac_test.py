@@ -1,7 +1,7 @@
-"""ZeroDive on a real Mac: real apps, mouse, keyboard and screen. No model and no microphone.
+"""Sightline on a real Mac: real apps, mouse, keyboard and screen. No model and no microphone.
 
     .venv/bin/python bench/mac_test.py control      reading and working other apps
-    .venv/bin/python bench/mac_test.py bar          ZeroDive's own bar and settings
+    .venv/bin/python bench/mac_test.py bar          Sightline's own bar and settings
     .venv/bin/python bench/mac_test.py app          the app that mac/install.sh made
 
 It uses the mouse and keyboard for about a minute each, so leave them alone meanwhile.
@@ -62,7 +62,7 @@ def until(test, seconds: float = 5) -> bool:
 
 
 # --- other apps ---------------------------------------------------------------------------------
-PAGE = """<!doctype html><title>ZeroDive page</title><body style="font:18px sans-serif">
+PAGE = """<!doctype html><title>Sightline page</title><body style="font:18px sans-serif">
 <h1>Fruit shop</h1><label>Name <input id=n></label> <label><input type=checkbox> Fresh only</label>
 <p><button onclick="document.getElementById('o').textContent='You chose apples'">Apples</button>
 <button onclick="document.getElementById('o').textContent='You chose pears'">Pears</button><p id=o>Nothing chosen</p>
@@ -70,12 +70,12 @@ PAGE = """<!doctype html><title>ZeroDive page</title><body style="font:18px sans
 
 
 def control() -> None:
-    from zerodive.eyes import Eyes
-    from zerodive.hands import Hands
-    from zerodive.overlay import Overlay
-    from zerodive.runner import Runner
-    from zerodive.script import parse
-    from zerodive.system import desktop, keys
+    from sightline.eyes import Eyes
+    from sightline.hands import Hands
+    from sightline.overlay import Overlay
+    from sightline.runner import Runner
+    from sightline.script import parse
+    from sightline.system import desktop, keys
 
     check("macOS allows seeing and clicking", not desktop.missing_permissions(), desktop.missing_permissions())
     eyes, overlay = Eyes(), Overlay()
@@ -104,11 +104,11 @@ def control() -> None:
 
     @part
     def textedit():
-        note = Path(tempfile.mkdtemp(prefix="zerodive-")) / "zerodive note.txt"
+        note = Path(tempfile.mkdtemp(prefix="sightline-")) / "sightline note.txt"
         note.write_text("first\n")
         do(f'open "{note}"')
         win = desktop.describe(desktop.foreground())
-        check("its window is in front", win.exe == "TextEdit" and "zerodive note" in win.title, win)
+        check("its window is in front", win.exe == "TextEdit" and "sightline note" in win.title, win)
         scene = runner.look()
         check("the text can be read", any(c.role == "document" and "first" in c.value for c in scene.controls), names(scene))
         check("the menu bar is on the list", any(c.role == "menuitem" and c.name == "Format" for c in scene.controls), names(scene))
@@ -134,9 +134,9 @@ def control() -> None:
     @part
     def asks_first():
         """The agent with a pretend model: macOS is asked what is there, and a screenshot is only the fallback."""
-        from zerodive.agent import Agent
-        from zerodive.eyes import tells_nothing
-        from zerodive.models import Timing
+        from sightline.agent import Agent
+        from sightline.eyes import tells_nothing
+        from sightline.models import Timing
 
         class Pretend:
             vision, scale, swap, thinking, timing = True, "1000", False, False, Timing()
@@ -188,14 +188,14 @@ def control() -> None:
         win = runner.window("textedit")
         if not check("the window is found by the name of its app", win):
             return
-        do('maximize "zerodive note"')
+        do('maximize "sightline note"')
         photo("maximized")
-        do('minimize "zerodive note"')
+        do('minimize "sightline note"')
         photo("minimized")
         check("it is on the list of minimized windows", any(x.hwnd == win.hwnd for x in desktop.windows(minimized=True)))
-        do('focus "zerodive note"')
-        do('hover close "zerodive note"')
-        do('close "zerodive note"')
+        do('focus "sightline note"')
+        do('hover close "sightline note"')
+        do('close "sightline note"')
         check("it is really closed", not desktop.shown(win.hwnd))
 
     @part
@@ -232,7 +232,7 @@ def control() -> None:
 
     @part
     def browser():
-        folder = Path(tempfile.mkdtemp(prefix="zerodive-web-"))
+        folder = Path(tempfile.mkdtemp(prefix="sightline-web-"))
         (folder / "index.html").write_text(PAGE)
 
         class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -271,7 +271,7 @@ def control() -> None:
     @part
     def drawing():
         desktop.activate(next((w.hwnd for w in desktop.windows()), 0))
-        runner.run(parse('write "Hello from ZeroDive" blue big'))
+        runner.run(parse('write "Hello from Sightline" blue big'))
         time.sleep(1.2)
         wide, high = desktop.screen_size()
         frame = eyes.screen.frame().astype(int)
@@ -303,11 +303,11 @@ def control() -> None:
 
 # --- the bar ------------------------------------------------------------------------------------
 def bar() -> None:
-    os.environ["ZERODIVE_SHOW_IN_CAPTURE"] = "1"      # so that it can be photographed
-    from zerodive import app as app_module
-    from zerodive.system import desktop, keys
+    os.environ["SIGHTLINE_SHOW_IN_CAPTURE"] = "1"      # so that it can be photographed
+    from sightline import app as app_module
+    from sightline.system import desktop, keys
 
-    app_module.SETTINGS = Path(tempfile.mkdtemp(prefix="zerodive-bar-")) / "window.json"
+    app_module.SETTINGS = Path(tempfile.mkdtemp(prefix="sightline-bar-")) / "window.json"
     subprocess.run(["open", "-a", "TextEdit", str(ROOT / "requirements.txt")])
     time.sleep(3)
     app = app_module.App(None, voice=False)
@@ -341,7 +341,7 @@ def bar() -> None:
         return app.x + 20, app.y + 6, app.x + app.wide - 20, app.y + app.high - 6
 
     def as_others_see_it():
-        """The bar itself, which ZeroDive leaves out of its own pictures."""
+        """The bar itself, which Sightline leaves out of its own pictures."""
         screen = app.eyes.screen
         covered, screen.covered = screen.covered, lambda: []
         try:
@@ -382,7 +382,7 @@ def bar() -> None:
         click(*middle(app.button_sound))
         check("the speaker button works", app.speaker != was)
         click(*middle(app.button_sound))
-        on_ui(lambda: app._add("zerodive", "This is what an answer looks like. It has a second sentence, so that it needs two lines."))
+        on_ui(lambda: app._add("sightline", "This is what an answer looks like. It has a second sentence, so that it needs two lines."))
         time.sleep(0.4)
         photo("bar with card")
         l, t, r, b = desktop.frame_rect(app.parts[1])
@@ -426,7 +426,7 @@ def bar() -> None:
     @part
     def bar_question():
         got = []
-        threading.Thread(target=lambda: got.append(app._confirm('ZeroDive wants to click "Send"\nin "Mail"\nThis may send:\nHello\n\nAllow it, or for this task?')), daemon=True).start()
+        threading.Thread(target=lambda: got.append(app._confirm('Sightline wants to click "Send"\nin "Mail"\nThis may send:\nHello\n\nAllow it, or for this task?')), daemon=True).start()
         until(lambda: app.waiting == "confirm", 3)
         time.sleep(0.5)
         photo("bar question")
@@ -437,7 +437,7 @@ def bar() -> None:
 
     @part
     def bar_hidden():
-        """Others see the bar in screen recordings. In ZeroDive's own pictures its place is plain grey, without its words and buttons."""
+        """Others see the bar in screen recordings. In Sightline's own pictures its place is plain grey, without its words and buttons."""
         own, plain = app.eyes.screen.crop(inside())[0], as_others_see_it()
         check("the bar shows in other pictures", plain.std() > 1, f"{plain.std():.1f}")
         check("our own pictures leave the bar out", (own == 88).all(), f"{(own == 88).mean():.2f} of it is blank")
@@ -479,16 +479,16 @@ def bar() -> None:
 
     @part
     def voice():
-        from zerodive.voice import Mouth, SpeechGate
+        from sightline.voice import Mouth, SpeechGate
         import numpy as np
         gate = SpeechGate()
         check("speech detection runs", gate(np.zeros(512, "float32")) < 0.5)
         said = []
 
         class Ear:
-            def zerodive_says(self, text):
+            def sightline_says(self, text):
                 said.append((text, time.perf_counter()))
-        Mouth(Ear()).say("Hello from ZeroDive.")
+        Mouth(Ear()).say("Hello from Sightline.")
         check("the voice speaks and ends", until(lambda: len(said) == 2, 15) and said[1][1] - said[0][1] > 0.5, said)
 
     def everything():
@@ -507,25 +507,25 @@ def bar() -> None:
 
 # --- the installed app ----------------------------------------------------------------------------
 def app() -> None:
-    place = next(p for p in (Path("/Applications/ZeroDive.app"), Path.home() / "Applications/ZeroDive.app") if p.exists())
-    mine = lambda: [int(x) for x in subprocess.run(["pgrep", "-f", "python.* -m zerodive$"], capture_output=True, text=True).stdout.split()]
+    place = next(p for p in (Path("/Applications/Sightline.app"), Path.home() / "Applications/Sightline.app") if p.exists())
+    mine = lambda: [int(x) for x in subprocess.run(["pgrep", "-f", "python.* -m sightline$"], capture_output=True, text=True).stdout.split()]
     shell = lambda *words: subprocess.run(words, capture_output=True, text=True).stdout.strip()
 
     @part
     def app_start():
         subprocess.run(["open", str(place)], check=True)
-        check("the app starts ZeroDive", until(mine, 15), mine())
+        check("the app starts Sightline", until(mine, 15), mine())
         time.sleep(8)
         photo("app")
         check("and it stays open", mine(), mine())
         whose = shell("sudo", "-n", "launchctl", "procinfo", str(mine()[0])) if mine() else ""
         line = next((x.strip() for x in whose.splitlines() if "responsible path" in x), "unknown")
-        check("macOS counts its permissions for the app", "ZeroDive.app" in line, line)
+        check("macOS counts its permissions for the app", "Sightline.app" in line, line)
         print("    ", "\n     ".join((ROOT / "logs" / "app.log").read_text().splitlines()[-15:]))
 
     @part
     def app_end():
-        subprocess.run(["osascript", "-e", 'tell application "ZeroDive" to quit'], capture_output=True, timeout=20)
+        subprocess.run(["osascript", "-e", 'tell application "Sightline" to quit'], capture_output=True, timeout=20)
         check("Quit ends it", until(lambda: not mine(), 8), mine())
         check("its signature is still good", subprocess.run(["codesign", "--verify", "--strict", str(place)]).returncode == 0)
     app_start()
@@ -535,7 +535,7 @@ def app() -> None:
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("what", choices=["control", "bar", "app"])
-    p.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "zerodive-shots")
+    p.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "sightline-shots")
     a = p.parse_args()
     SHOTS = a.shots
     {"control": control, "bar": bar, "app": app}[a.what]()

@@ -1,9 +1,9 @@
 """The parts of the Mac version that can be checked on any computer. The rest is in bench/mac_test.py."""
-from zerodive import runner as runner_module
-from zerodive.eyes import Control
-from zerodive.mac_reader import control
-from zerodive.runner import CONSOLES, RISKY, Runner
-from zerodive.window import Window
+from sightline import runner as runner_module
+from sightline.eyes import Control
+from sightline.mac_reader import control
+from sightline.runner import CONSOLES, RISKY, Runner
+from sightline.window import Window
 
 
 def read(parent="", focused=False, **got):
@@ -63,5 +63,5 @@ def test_keys_that_need_a_question_on_windows(monkeypatch):
 
 def test_mac_words_are_known():
     assert RISKY.search("Move to Trash") and RISKY.search("Empty Bin") and "terminal" in CONSOLES
-    from zerodive.script import parse, place_named
+    from sightline.script import parse, place_named
     assert place_named("the dock") == "taskbar" and parse("hover dock").target.name == "taskbar"

@@ -1,7 +1,7 @@
 import pytest
 
-from zerodive import models
-from zerodive.models import Model, levels_of, nearest
+from sightline import models
+from sightline.models import Model, levels_of, nearest
 
 
 def test_nearest_effort():
@@ -34,13 +34,13 @@ def test_each_provider_hears_the_effort_its_own_way(monkeypatch):
 
 def test_a_key_is_saved_without_touching_the_rest(monkeypatch, tmp_path):
     env = tmp_path / ".env"
-    env.write_text("# note\nGROQ_API_KEY=old\nZERODIVE_VISION=never\n", encoding="utf-8")
+    env.write_text("# note\nGROQ_API_KEY=old\nSIGHTLINE_VISION=never\n", encoding="utf-8")
     monkeypatch.setattr(models, "ENV", env)
     monkeypatch.setattr(models, "CONFIG", {})
     models.save_env("GROQ_API_KEY", " new \n")
     models.save_env("OPENAI_API_KEY", "x")
-    from zerodive import secrets
-    assert env.read_text(encoding="utf-8").splitlines() == ["# note", "ZERODIVE_VISION=never"]
+    from sightline import secrets
+    assert env.read_text(encoding="utf-8").splitlines() == ["# note", "SIGHTLINE_VISION=never"]
     assert models.CONFIG["GROQ_API_KEY"] == "new" and models.CONFIG["OPENAI_API_KEY"] == "x"
     assert secrets.load_vault(secrets.vault_for(env)) == {"GROQ_API_KEY": "new", "OPENAI_API_KEY": "x"}
     for wrong in ("", "two words", "a\nB=c"):

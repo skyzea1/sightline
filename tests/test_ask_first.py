@@ -4,11 +4,11 @@ from types import SimpleNamespace
 import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
-from zerodive import agent as agent_module
-from zerodive.agent import REPEAT_WITHIN, doubts
-from zerodive.eyes import Scene, hides, tells_nothing
-from zerodive.runner import Result, Runner, Unseen
-from zerodive.script import parse
+from sightline import agent as agent_module
+from sightline.agent import REPEAT_WITHIN, doubts
+from sightline.eyes import Scene, hides, tells_nothing
+from sightline.runner import Result, Runner, Unseen
+from sightline.script import parse
 
 
 def seen(a):

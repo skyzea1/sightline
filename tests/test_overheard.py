@@ -1,8 +1,8 @@
-"""Words that were not meant for ZeroDive change nothing."""
+"""Words that were not meant for Sightline change nothing."""
 import pytest
 
 from test_goal import make  # noqa: F401 - make is a fixture
-from zerodive.agent import NOT_MEANT
+from sightline.agent import NOT_MEANT
 
 
 def test_overheard_words_do_nothing_and_are_forgotten(make):  # noqa: F811
@@ -21,7 +21,7 @@ def test_the_task_that_was_interrupted_goes_on(make):  # noqa: F811
     assert "Task: fill in the form" in a.model.asked[1][0] and "dinner" not in a.model.asked[1][0]
 
 
-def test_typed_words_are_always_for_zerodive(make):  # noqa: F811
+def test_typed_words_are_always_for_sightline(make):  # noqa: F811
     a = make("ignore\n", 'done "Hello."\n')
     assert a.run("dinner is ready").status == "done" and "it is for you" in a.model.asked[1][0]
 
@@ -33,7 +33,7 @@ def test_a_draft_that_is_overheard(make):  # noqa: F811
 
 def test_its_name_is_never_ignored(make):  # noqa: F811
     a = make("ignore\n", 'done "About 800 dollars."\n')
-    assert a.run("Zero Dive, how much is a laptop?", spoken=True).status == "done"
+    assert a.run("Sight Line, how much is a laptop?", spoken=True).status == "done"
 
 
 @pytest.mark.parametrize("said", [

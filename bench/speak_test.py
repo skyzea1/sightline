@@ -10,12 +10,12 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import natural  # noqa: E402
-from zerodive.voice import RATE, Mouth, OnPC, plain  # noqa: E402
+from sightline import natural  # noqa: E402
+from sightline.voice import RATE, Mouth, OnPC, plain  # noqa: E402
 
 SAY = {"47 times 12 is 564.": "47|forty.seven 12|twelve 564|sixty.four",
        "It costs $5.20 at the shop.": "5|five 20|twenty shop",
-       "I'm ZeroDive, and I'm already open.": "zero.dive already open",
+       "I'm Sightline, and I'm already open.": "zero.dive already open",
        "I want to send this email to Venkatesh. Allow it?": "send email allow",
        "I closed VLC on this PC.": "closed l.?c p.?c",
        "The meeting is at 5:30 on the 21st of May.": "5|five 30|thirty 21st|twenty may"}
@@ -47,7 +47,7 @@ def main() -> int:
         check(f"{natural.VOICES[voice][0]} says every word", len(missed) <= 2, f"starts after {np.mean(waits[1:]):.2f} s, at most {slowest:.2f} s {missed or ''}")
 
     said = []
-    mouth = Mouth(type("Ear", (), {"zerodive_says": lambda self, text: said.append((bool(text), time.perf_counter()))})())
+    mouth = Mouth(type("Ear", (), {"sightline_says": lambda self, text: said.append((bool(text), time.perf_counter()))})())
     mouth.natural, play = good, Mouth._play
     mouth._play = lambda sound, stopped: play(sound * 0, stopped)        # through the speakers, but silent
     t = time.perf_counter()

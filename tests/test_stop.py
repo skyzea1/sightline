@@ -1,4 +1,4 @@
-"""The stop button works at once, whatever ZeroDive is waiting for, and nothing clears a stop but a new task."""
+"""The stop button works at once, whatever Sightline is waiting for, and nothing clears a stop but a new task."""
 import json
 import queue
 import threading
@@ -10,11 +10,11 @@ import pytest
 
 from test_early import bar  # noqa: F401 - bar is a fixture
 from test_goal import make  # noqa: F401 - make is a fixture
-from zerodive import hands as hands_module
-from zerodive import models
-from zerodive.agent import Outcome
-from zerodive.hands import Hands, Stopped
-from zerodive.models import Model
+from sightline import hands as hands_module
+from sightline import models
+from sightline.agent import Outcome
+from sightline.hands import Hands, Stopped
+from sightline.models import Model
 
 
 def reply(*pieces):

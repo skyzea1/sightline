@@ -8,14 +8,14 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from zerodive import agent as agent_module
-from zerodive.agent import NEW_WORDS, Agent
-from zerodive.eyes import Control, Scene
-from zerodive.hands import Stopped
-from zerodive.models import Timing
-from zerodive.runner import Result, Runner
-from zerodive.script import parse
-from zerodive.window import Window
+from sightline import agent as agent_module
+from sightline.agent import NEW_WORDS, Agent
+from sightline.eyes import Control, Scene
+from sightline.hands import Stopped
+from sightline.models import Timing
+from sightline.runner import Result, Runner
+from sightline.script import parse
+from sightline.window import Window
 
 
 def control(n, role, name, rect=(10, 10, 90, 30), key=None):
@@ -89,7 +89,7 @@ def make(monkeypatch):
     monkeypatch.setattr(agent_module.desktop, "self_elevated", lambda: False)
     monkeypatch.setattr(agent_module.desktop, "windows", lambda minimized=False: [])
     monkeypatch.setattr(Agent, "_logs", staticmethod(lambda: False))
-    monkeypatch.setattr("zerodive.runner.Apps._load", lambda self: self._ready.set())
+    monkeypatch.setattr("sightline.runner.Apps._load", lambda self: self._ready.set())
 
     def build(*replies, controls=None, ask=None):
         a = Agent(FakeModel(*replies), Eyes(), Hands(), ask=ask or (lambda q: pytest.fail("asked the user: " + q)), show=lambda s: None)
@@ -280,7 +280,7 @@ def test_wait_can_be_longer():
 def test_the_nearest_dot_is_hit_exactly():
     import numpy as np
     from PIL import ImageDraw
-    from zerodive.eyes import nearest_dot
+    from sightline.eyes import nearest_dot
     im = Image.new("RGB", (1000, 700), "#8fd0f0")
     d = ImageDraw.Draw(im)
     for x, y in ((300, 300), (420, 330), (700, 500)):
@@ -307,7 +307,7 @@ def test_a_passing_second_is_not_a_reaction_but_an_enabled_button_is():
 @pytest.mark.parametrize("waiting", ["", "ask", "confirm"])
 def test_new_chat_in_the_middle_of_a_task(waiting):
     import queue
-    from zerodive.app import FORGET, App
+    from sightline.app import FORGET, App
     app = App.__new__(App)
     app.jobs, app.answers, app.waiting, app.busy, app.mouth, app.said = queue.Queue(), queue.Queue(), waiting, True, None, [("you", "x")]
     app._partial = lambda text: None

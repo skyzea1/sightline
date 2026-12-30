@@ -5,20 +5,20 @@ import time
 from types import SimpleNamespace
 
 from bench.accuracy import BROWSER
-from zerodive import benchmark, models, visual_memory, win32
-from zerodive.agent import Agent
-from zerodive.eyes import Eyes
-from zerodive.hands import Hands
+from sightline import benchmark, models, visual_memory, win32
+from sightline.agent import Agent
+from sightline.eyes import Eyes
+from sightline.hands import Hands
 
 
 def main():
     eyes, hands = Eyes(), Hands()
-    models.CONFIG["ZERODIVE_ADAPTIVE_FPS"] = "1"
+    models.CONFIG["SIGHTLINE_ADAPTIVE_FPS"] = "1"
     benchmark.LIMITS["memory"] = 10
     agent = Agent(SimpleNamespace(vision=True, scale="1000", swap=False), eyes, hands, confirm=lambda _: False)
     agent._logs = lambda: False
     window = None
-    with tempfile.TemporaryDirectory(prefix="zerodive-visual-", ignore_cleanup_errors=True) as profile:
+    with tempfile.TemporaryDirectory(prefix="sightline-visual-", ignore_cleanup_errors=True) as profile:
         browser = subprocess.Popen([BROWSER, f"--user-data-dir={profile}", "--no-first-run",
                                     "--disable-sync", "--no-default-browser-check", "--window-size=1280,900",
                                     "--app=https://humanbenchmark.com/tests/memory"])

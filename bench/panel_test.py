@@ -14,10 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import app as app_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.agent import Outcome  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
+from sightline import app as app_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.agent import Outcome  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
 
 asked: list[dict] = []
 heard: list[bytes] = []
@@ -74,22 +74,22 @@ class Provider(BaseHTTPRequestHandler):
 def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    folder = Path(tempfile.mkdtemp(prefix="zerodive-panel-"))
+    folder = Path(tempfile.mkdtemp(prefix="sightline-panel-"))
     pictures = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     for name in models.PROVIDERS:
         if name != "custom":
             models.PROVIDERS[name] = dataclasses.replace(models.PROVIDERS[name], url=f"http://127.0.0.1:{server.server_port}/{name}")
     models.CONFIG.clear()
     models.CONFIG["OPENROUTER_API_KEY"] = "test-key"
-    models.CONFIG["ZERODIVE_STT"] = "openrouter:acme/first-ear-2-5"
+    models.CONFIG["SIGHTLINE_STT"] = "openrouter:acme/first-ear-2-5"
     models.ENV, models.SETTINGS, app_module.SETTINGS = folder / ".env", folder / "scale.json", folder / "window.json"
     models.ENV.write_text("# mine\nOPENROUTER_API_KEY=test-key\n")
     if pictures:
         app_module.hide_from_capture = lambda _h: None
     user, start, checks = win32.user32, win32.cursor(), []
-    app_module.SETTINGS.write_text('{"place": [420, 420], "speaker": false}')      # not on top of a ZeroDive that the person has open
+    app_module.SETTINGS.write_text('{"place": [420, 420], "speaker": false}')      # not on top of a Sightline that the person has open
     app = app_module.App(models.Model("openrouter:deepseek/deepseek-v4.1-flash-1214"), voice=False)
-    panel, user_hands = app.panel, Hands(watch_user=False)      # the user, not ZeroDive, uses the card
+    panel, user_hands = app.panel, Hands(watch_user=False)      # the user, not Sightline, uses the card
 
     def check(name, good, extra=""):
         checks.append(bool(good))
@@ -258,10 +258,10 @@ def main() -> int:
             check("and works there", (click("model"), panel.page == "models")[1])
             app.ui.put(app._go_home)
             time.sleep(0.3)
-            code = f"import tkinter as t; r=t.Tk(); r.title('ZeroDive test other'); r.geometry('700x640+{max(0, app.x - 150)}+{app.y}'); r.after(200, r.focus_force); r.mainloop()"
+            code = f"import tkinter as t; r=t.Tk(); r.title('Sightline test other'); r.geometry('700x640+{max(0, app.x - 150)}+{app.y}'); r.after(200, r.focus_force); r.mainloop()"
             other.append(subprocess.Popen([sys.executable, "-c", "import ctypes; ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); " + code]))
-            wait(lambda: any(w.title == "ZeroDive test other" for w in win32.windows()), 10)
-            win32.activate(next(w.hwnd for w in win32.windows() if w.title == "ZeroDive test other"))
+            wait(lambda: any(w.title == "Sightline test other" for w in win32.windows()), 10)
+            win32.activate(next(w.hwnd for w in win32.windows() if w.title == "Sightline test other"))
             app.ui.put(app._stack)
             time.sleep(0.5)
             if not panel.shown:
@@ -314,7 +314,7 @@ def main() -> int:
             check("a right-click on the answer opens it too", panel.shown)
             right_click()
             got = []
-            asking = threading.Thread(target=lambda: got.append(app._confirm('ZeroDive wants to click "Send"\nin "Mail"\n\nAllow it?')))
+            asking = threading.Thread(target=lambda: got.append(app._confirm('Sightline wants to click "Send"\nin "Mail"\n\nAllow it?')))
             asking.start()
             time.sleep(0.5)
             right_click()

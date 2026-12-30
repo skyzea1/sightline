@@ -1,10 +1,10 @@
-"""The programs that ZeroDive writes for a game: nothing but looking, sums, harmless keys and the mouse gets through, and they are stopped in time."""
+"""The programs that Sightline writes for a game: nothing but looking, sums, harmless keys and the mouse gets through, and they are stopped in time."""
 import numpy as np
 import pytest
 
-from zerodive.gamer import Pad, Played, Shot, log_of, named_keys, parts_of, play, uses_mouse
-from zerodive.program import Program, Refused, TooSlow, Wish
-from zerodive.system import MAC
+from sightline.gamer import Pad, Played, Shot, log_of, named_keys, parts_of, play, uses_mouse
+from sightline.program import Program, Refused, TooSlow, Wish
+from sightline.system import MAC
 
 pytestmark = pytest.mark.skipif(MAC, reason="needs OpenCV")
 STEP = "def step(t):\n    "
@@ -122,7 +122,7 @@ def test_a_long_log_is_shortened():
 
 
 def _film():
-    from zerodive.gamer import Shot
+    from sightline.gamer import Shot
     out = []
     for n in range(8):
         img = np.zeros((200, 200, 3), np.uint8)
@@ -135,7 +135,7 @@ SEES = "def step(t):\n    for o in find((255, 0, 0), name='ball')[:1]:\n        
 
 
 def test_a_rehearsal_shows_what_was_found():
-    from zerodive.gamer import rehearse, sheet
+    from sightline.gamer import rehearse, sheet
     shots, log = rehearse(SEES, (200, 200), _film())
     assert len(shots) == 8 and log
     assert shots[2].marks[0] == ("ball", 40, 50, 60, 70) and shots[2].marks[1][0] == "mouse"
@@ -144,7 +144,7 @@ def test_a_rehearsal_shows_what_was_found():
 
 
 def test_the_check_takes_a_better_program_and_keeps_the_old_one_otherwise(tmp_path):
-    from zerodive.gamer import Book, Gamer
+    from sightline.gamer import Book, Gamer
     asked = []
 
     def gamer(reply):
@@ -163,7 +163,7 @@ def test_the_check_takes_a_better_program_and_keeps_the_old_one_otherwise(tmp_pa
 def test_the_first_use_of_an_array_function_works_in_a_new_process():
     import subprocess
     import sys
-    code = ("import numpy as np\nfrom zerodive.program import Program\n"
+    code = ("import numpy as np\nfrom sightline.program import Program\n"
             "p = Program('def step(t):\\n    m = mask((0, 0, 0))\\n    note(m.any(axis=0).sum(), m.mean())')\n"
             "p.see(np.zeros((20, 20, 3), np.uint8), 0.0)\nprint(p.log)")
     assert "20" in subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout
@@ -244,7 +244,7 @@ def test_a_stop_ends_a_running_game_at_the_next_picture_and_lets_go_of_the_keys(
     import threading
     import time
 
-    from zerodive.hands import Hands, Stopped
+    from sightline.hands import Hands, Stopped
     hands = Hands(watch_user=False)
     held, begun, ended = set(), threading.Event(), []
 

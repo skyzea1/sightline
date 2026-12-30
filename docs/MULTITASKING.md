@@ -1,6 +1,6 @@
 # Background Multitasking, Cursorless UIA & Virtual Ghost Cursor
 
-ZeroDive is designed so you can **keep working in another app or browser tab** while the agent finishes multi-step tasks (form filling, navigation, clicking buttons) in the background.
+Sightline is designed so you can **keep working in another app or browser tab** while the agent finishes multi-step tasks (form filling, navigation, clicking buttons) in the background.
 
 ## 1. Cursor Modes (`Settings → Advanced & API settings → Mouse cursor`)
 
@@ -12,7 +12,7 @@ ZeroDive is designed so you can **keep working in another app or browser tab** w
 
 ## 2. Virtual Ghost Cursor (`Show virtual cursor in UIA mode`)
 
-When running in cursorless UIA mode, ZeroDive renders a lightweight, non-blocking **virtual ghost cursor** on a click-through Windows layered overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`):
+When running in cursorless UIA mode, Sightline renders a lightweight, non-blocking **virtual ghost cursor** on a click-through Windows layered overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`):
 
 - **Cyan ghost arrow + expanding ripple** for background UIA `click` actions.
 - **Violet ghost arrow + field highlight** for background UIA `type` actions.
@@ -21,7 +21,7 @@ When running in cursorless UIA mode, ZeroDive renders a lightweight, non-blockin
 
 ## 3. Window & Browser Tab Pinning
 
-- At the start of a task, ZeroDive pins the initial target window handle (`HWND`) and active Chromium `TabItem` (Edge, Chrome, Brave).
+- At the start of a task, Sightline pins the initial target window handle (`HWND`) and active Chromium `TabItem` (Edge, Chrome, Brave).
 - Subsequent UIA reads refresh directly from the pinned `HWND` instead of `GetForegroundWindow()`, so switching to another window (like an editor or chat app) does **not** trigger `"the window or page changed"` or `"the user took the mouse or keyboard"`.
 - Calling `focus "<tab title>"` searches open browser `TabItem` controls when the top-level window title shows a different tab, switching tabs cleanly in the background.
 - If a visual fallback step genuinely needs foreground control while you are active, click **`Paused · Click to resume`** on the floating status pill whenever you are ready.

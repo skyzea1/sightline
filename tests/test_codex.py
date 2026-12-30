@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from zerodive import codex, models
+from sightline import codex, models
 
 
 @pytest.fixture

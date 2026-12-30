@@ -17,7 +17,7 @@ Draft, 24 December 2026. Research only: no clone was installed or run for this. 
 
 The comparison supplied for this project describes what Skydive can observe. Speech arrives in chunks. Screen snapshots may repeat or become stale. They can include dimensions, frame numbers, monotonic timestamps, cursor position and held inputs. Typed requests, task notes, recent commands, results and interruption notices give context for the next action. Complete command lines can run while the response is arriving.
 
-ZeroDive uses partial transcripts to recognize app openings and interrupt on clear corrections. It checks the final words before dispatching a replacement action. The agent tracks the latest request separately from the screen and earlier goals. It records results as commands run and can discard pending lines to observe the screen again.
+Sightline uses partial transcripts to recognize app openings and interrupt on clear corrections. It checks the final words before dispatching a replacement action. The agent tracks the latest request separately from the screen and earlier goals. It records results as commands run and can discard pending lines to observe the screen again.
 
 These observations do not establish a codec, transport, snapshot rate, speech recognizer or model-serving architecture. The research notes below predate this comparison.
 
@@ -170,11 +170,11 @@ Use Python first. Most of the time goes on waiting for the model, so a faster la
 - Models: [GUI-Owl-1.5](https://huggingface.co/mPLUG/GUI-Owl-1.5-8B-Instruct), [UI-Venus-2-9B](https://huggingface.co/inclusionAI/UI-Venus-2-9B), [Holo4-35B-A3B](https://huggingface.co/Hcompany/Holo4-35B-A3B)
 
 
-## 8. Fork Architecture Additions (`skyzea1/zero-dive`)
+## 8. Fork Architecture Additions (`skyzea1/sightline`)
 
 Building on the upstream MIT design, this Windows fork adds:
 
-- **Universal Prompt Caching & Batch Compaction (`zerodive/cache.py`):** Append-only multi-turn conversation history, deterministic sorted-key JSON serialization, unchanged-screen deduplication, centralized per-provider `cache_adapter`, universal cached-token telemetry normalization, dynamic `/models` context-window tracking, and 80% high-water-mark single-shot batch compaction.
-- **Background Multitasking & Click-Through Ghost Cursor (`zerodive/eyes.py`, `zerodive/runner.py`, `zerodive/overlay.py`):** Cached `IUIAutomationElement` references per pinned `HWND` for background `InvokePattern` / `ValuePattern.SetValue`, inactive Chromium `TabItem` focus, and a click-through `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` virtual ghost cursor overlay.
-- **Encrypted API Key Vault (`zerodive/secrets.py`):** Windows DPAPI (`CryptProtectData`) user-profile encrypted storage in `%LOCALAPPDATA%\ZeroDive\secrets.dpapi`, seamless legacy `.env` auto-migration, and automatic secret redaction across logs, errors, and chat history.
-- **Telemetry Popovers, Tray Integration & In-App Updater (`zerodive/app.py`, `zerodive/panel.py`, `zerodive/updater.py`):** Below-panel dark-charcoal telemetry popovers, minimize-to-tray on `×`, Inno Setup per-user Windows installer, and SHA-256 verified in-app updates.
+- **Universal Prompt Caching & Batch Compaction (`sightline/cache.py`):** Append-only multi-turn conversation history, deterministic sorted-key JSON serialization, unchanged-screen deduplication, centralized per-provider `cache_adapter`, universal cached-token telemetry normalization, dynamic `/models` context-window tracking, and 80% high-water-mark single-shot batch compaction.
+- **Background Multitasking & Click-Through Ghost Cursor (`sightline/eyes.py`, `sightline/runner.py`, `sightline/overlay.py`):** Cached `IUIAutomationElement` references per pinned `HWND` for background `InvokePattern` / `ValuePattern.SetValue`, inactive Chromium `TabItem` focus, and a click-through `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` virtual ghost cursor overlay.
+- **Encrypted API Key Vault (`sightline/secrets.py`):** Windows DPAPI (`CryptProtectData`) user-profile encrypted storage in `%LOCALAPPDATA%\Sightline\secrets.dpapi`, seamless legacy `.env` auto-migration, and automatic secret redaction across logs, errors, and chat history.
+- **Telemetry Popovers, Tray Integration & In-App Updater (`sightline/app.py`, `sightline/panel.py`, `sightline/updater.py`):** Below-panel dark-charcoal telemetry popovers, minimize-to-tray on `×`, Inno Setup per-user Windows installer, and SHA-256 verified in-app updates.

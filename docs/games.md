@@ -1,4 +1,4 @@
-# Games and tests to improve ZeroDive with (draft)
+# Games and tests to improve Sightline with (draft)
 
 What people use to try desktop AI agents, sorted by what each one would teach us. "Measured" means there is a result in [benchmarks.md](benchmarks.md) or in the logs. Everything else is untested, and the expected weak spot is a guess.
 

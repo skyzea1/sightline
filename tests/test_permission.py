@@ -1,9 +1,9 @@
 import pytest
 
-from zerodive.voice import permission
+from sightline.voice import permission
 
-RESET = 'ZeroDive wants to click "Reset"\nin "Typing Test - Brave"'
-SEND = 'ZeroDive wants to click "Send"\nin "Mail"'
+RESET = 'Sightline wants to click "Reset"\nin "Typing Test - Brave"'
+SEND = 'Sightline wants to click "Send"\nin "Mail"'
 
 
 @pytest.mark.parametrize("words", ["Yes.", "Yeah", "Okay.", "Go ahead.", "Yes, reset it.", "Yes please go ahead", "Click reset.", "Sure, do it."])
@@ -28,7 +28,7 @@ def test_a_stray_word_is_nothing(words):
     assert permission(words, RESET) is None
 
 
-def test_zerodives_own_voice_cannot_say_yes():
+def test_sightlines_own_voice_cannot_say_yes():
     for words in ("Click send.", "Allow it?", "Okay", "wants to click send", "the weather is nice today"):
         assert permission(words, SEND, over=True) is None
     assert permission("Yes, send it", SEND, over=True) is True

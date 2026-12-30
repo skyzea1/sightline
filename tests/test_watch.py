@@ -7,14 +7,14 @@ import numpy as np
 import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
-from zerodive import undo as undo_module
-from zerodive import watch as watch_module
-from zerodive.agent import STOPPED, simple_command
-from zerodive.eyes import Scene
-from zerodive.runner import Result, Runner
-from zerodive.script import parse
-from zerodive.watch import Surprise, Watch, alarming, asks
-from zerodive.window import Window
+from sightline import undo as undo_module
+from sightline import watch as watch_module
+from sightline.agent import STOPPED, simple_command
+from sightline.eyes import Scene
+from sightline.runner import Result, Runner
+from sightline.script import parse
+from sightline.watch import Surprise, Watch, alarming, asks
+from sightline.window import Window
 
 
 def window(hwnd, title="Form", pid=7, cls="x", exe="form.exe"):
@@ -167,7 +167,7 @@ def test_what_means_undo(said, yes):
 
 @pytest.fixture
 def runner(pc, monkeypatch):
-    monkeypatch.setattr("zerodive.runner.Apps._load", lambda self: self._ready.set())
+    monkeypatch.setattr("sightline.runner.Apps._load", lambda self: self._ready.set())
     pc.small, pc.keys = set(), []
     monkeypatch.setattr(undo_module.desktop, "minimized", lambda h: h in pc.small)
     monkeypatch.setattr(undo_module.desktop, "maximized", lambda h: False)
@@ -250,14 +250,14 @@ def test_undo_needs_no_model_and_ends_the_running_task(make):  # noqa: F811
 # --- the microphone ---------------------------------------------------------------------------
 @pytest.mark.parametrize("minutes, quiet, off", [(3, 200, True), (3, 100, False), (5, 200, False), (5, 400, True), (0, 10 ** 5, False)])
 def test_the_microphone_turns_off_when_chosen(minutes, quiet, off):
-    from zerodive.app import App
+    from sightline.app import App
     ear = SimpleNamespace(on=True, last_voice=time.perf_counter() - quiet)
     app = SimpleNamespace(ear=ear, busy=False, mic_minutes=minutes)
     assert App._mic_is_idle(app) is off
 
 
 def test_the_choices():
-    from zerodive.app import App
-    from zerodive.panel import Panel
+    from sightline.app import App
+    from sightline.panel import Panel
     assert {3, 5, 0} <= set(App.MIC_MINUTES)
     assert [Panel._minutes(n) for n in (3, 0)] == ["3 min", "Never"] and re.match("3", str(App.MIC_MINUTES[0]))

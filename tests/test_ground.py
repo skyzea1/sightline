@@ -1,13 +1,13 @@
-"""What ZeroDive checks itself, so that a weak model does less harm: names, rows, numbers, repeats, and the short instructions."""
+"""What Sightline checks itself, so that a weak model does less harm: names, rows, numbers, repeats, and the short instructions."""
 import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
-from zerodive import agent as agent_module, brief, ground
-from zerodive.eyes import Scene
-from zerodive.models import ModelError
-from zerodive.runner import Result
-from zerodive.script import parse
-from zerodive.window import Window
+from sightline import agent as agent_module, brief, ground
+from sightline.eyes import Scene
+from sightline.models import ModelError
+from sightline.runner import Result
+from sightline.script import parse
+from sightline.window import Window
 
 
 def rows(*names, button="Open"):

@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-from zerodive.sharp import Sharp
-from zerodive.system import MAC
+from sightline.sharp import Sharp
+from sightline.system import MAC
 
 pytestmark = pytest.mark.skipif(MAC, reason="needs OpenCV")
 

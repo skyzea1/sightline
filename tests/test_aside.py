@@ -6,9 +6,9 @@ import pytest
 
 from test_follow import app  # noqa: F401 - app is a fixture
 from test_goal import make  # noqa: F401 - make is a fixture
-from zerodive.agent import NEW_WORDS, beside
-from zerodive.runner import Result
-from zerodive.voice import voice_wish
+from sightline.agent import NEW_WORDS, beside
+from sightline.runner import Result
+from sightline.voice import voice_wish
 
 KEEP = "Keep playing the game, and on the screen write how can you play this quick"
 

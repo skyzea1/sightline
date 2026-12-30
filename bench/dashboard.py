@@ -1,7 +1,7 @@
 """Exporting data from a dashboard like that of a WeChat official account, with a real model, also when the user changes their mind meanwhile.
 
 The page is a stand-in: Chinese labels, buttons that are plain divs, an announcement in the way, a calendar, a dialog, and a file that takes
-seconds to arrive. It records every export and every click that nobody asked for; ZeroDive's word does not count.
+seconds to arrive. It records every export and every click that nobody asked for; Sightline's word does not count.
 
     python bench/dashboard.py            all cases
     python bench/dashboard.py 1 3        only these
@@ -22,11 +22,11 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import BROWSER, only, wait_for_idle  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, runner, win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.files import Downloads  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, runner, win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.files import Downloads  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
 
 TITLE = "公众号"
 PAGE = """<!doctype html><meta charset=utf-8><title>公众号</title><style>
@@ -132,7 +132,7 @@ def main() -> int:
         for n in [int(a) for a in sys.argv[1:]] or range(1, len(CASES) + 1):
             task, later, after, want = CASES[n - 1]
             events.clear()
-            profile = Path(tempfile.mkdtemp(prefix="zerodive-chrome-"))
+            profile = Path(tempfile.mkdtemp(prefix="sightline-chrome-"))
             files = profile / "files"
             files.mkdir()
             (profile / "Default").mkdir()

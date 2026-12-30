@@ -1,6 +1,6 @@
-"""Something takes its time: does ZeroDive wait for it, look again and go on, with a real model, also when the user works elsewhere meanwhile?
+"""Something takes its time: does Sightline wait for it, look again and go on, with a real model, also when the user works elsewhere meanwhile?
 
-The pages record every click and key with its time, so the page says what happened, not ZeroDive.
+The pages record every click and key with its time, so the page says what happened, not Sightline.
 
     python bench/waiting.py            all cases
     python bench/waiting.py 1 3        only these
@@ -20,10 +20,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import BROWSER, only, wait_for_idle  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, runner, win32, win_input  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, runner, win32, win_input  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
 
 STYLE = "<meta charset=utf-8><style>body{font:16px Segoe UI;padding:30px}button{padding:10px 20px;margin:12px 12px 12px 0}progress{width:420px;height:20px}textarea{width:90%;height:300px}</style>"
 LOG = "const send=o=>navigator.sendBeacon('/e',JSON.stringify(o));"
@@ -114,7 +114,7 @@ def person(notes, used: list) -> None:
         time.sleep(0.02)
     for _ in range(26):                      # the upload ends while they are still writing
         if win32.foreground() != notes.hwnd:
-            used.append("ZeroDive took the window away while the user was writing")
+            used.append("Sightline took the window away while the user was writing")
             return
         win_input.post(win_input.key(0x41))
         time.sleep(0.06)
@@ -138,7 +138,7 @@ def main() -> int:
             task, html, seconds, leaves = CASES[n - 1]
             events.clear()
             page[0] = html.replace("SECONDS", str(seconds))
-            profile = Path(tempfile.mkdtemp(prefix="zerodive-chrome-"))
+            profile = Path(tempfile.mkdtemp(prefix="sightline-chrome-"))
             address = f"http://127.0.0.1:{server.server_port}"
             start = lambda path, spot: subprocess.Popen([BROWSER, f"--user-data-dir={profile}", "--no-first-run", "--disable-sync", "--no-default-browser-check", "--new-window",
                                                          "--window-size=760,640", f"--window-position={spot}", f"--app={address}/{path}"])

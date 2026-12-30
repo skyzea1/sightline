@@ -15,10 +15,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from accuracy import only, wait_for_idle  # noqa: E402
-from zerodive import agent as agent_module  # noqa: E402
-from zerodive import models, win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
+from sightline import agent as agent_module  # noqa: E402
+from sightline import models, win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
 
 WINDOW = r'''
 import ctypes, sys, tkinter as tk
@@ -77,7 +77,7 @@ def main() -> int:
     models.load_env()
     full = agent_module.describe
     agent_module.describe = lambda scene, limit=300, **more: re.sub(r"(?m)^(?:Other|Minimized) windows: .*\n?", "", full(scene, limit, **more))
-    folder, model, eyes, hands, results, kids = Path(tempfile.mkdtemp(prefix="zerodive-save-")), models.Model(), Eyes(), Hands(), [], []
+    folder, model, eyes, hands, results, kids = Path(tempfile.mkdtemp(prefix="sightline-save-")), models.Model(), Eyes(), Hands(), [], []
     model.warm()
     wait_for_idle()
     only(hands, "Modeler ")

@@ -1,9 +1,9 @@
 #!/bin/bash
-# Sets up ZeroDive on a Mac. Paste this one line into Terminal:
-#   curl -fsSL https://raw.githubusercontent.com/ZeroTheGOAT/zero-dive/main/mac/install.sh | bash
-# Everything goes into the folder ZeroDive in your home folder, and the app into Applications. Run it again to update.
-# To remove ZeroDive, put both in the Trash.
-# ZERODIVE_REF: another branch. ZERODIVE_DIR: another folder. ZERODIVE_NO_START=1: do not open it at the end.
+# Sets up Sightline on a Mac. Paste this one line into Terminal:
+#   curl -fsSL https://raw.githubusercontent.com/ZeroTheGOAT/sightline/main/mac/install.sh | bash
+# Everything goes into the folder Sightline in your home folder, and the app into Applications. Run it again to update.
+# To remove Sightline, put both in the Trash.
+# SIGHTLINE_REF: another branch. SIGHTLINE_DIR: another folder. SIGHTLINE_NO_START=1: do not open it at the end.
 set -euo pipefail
 
 say() { printf '\n\033[1m%s\033[0m\n' "$1"; }
@@ -17,25 +17,25 @@ main() {
     chip=$(uname -m)
     [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 0 ] || chip=arm64
     if [ "$chip" = arm64 ]; then
-        [ "$version" -ge 14 ] || fail "ZeroDive needs macOS 14 or newer. You can update in System Settings > General > Software Update."
+        [ "$version" -ge 14 ] || fail "Sightline needs macOS 14 or newer. You can update in System Settings > General > Software Update."
     else
-        [ "$version" -ge 13 ] || fail "ZeroDive needs macOS 13 or newer. You can update in System Settings > General > Software Update."
+        [ "$version" -ge 13 ] || fail "Sightline needs macOS 13 or newer. You can update in System Settings > General > Software Update."
     fi
 
     # Started from a copy of the project: use that copy. Otherwise download it.
     here=""
     if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
         here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-        [ -f "$here/zerodive/mac.py" ] || here=""
+        [ -f "$here/sightline/mac.py" ] || here=""
     fi
     if [ -n "$here" ]; then
         folder=$here
     else
-        folder=${ZERODIVE_DIR:-$HOME/ZeroDive}
-        say "1 of 3: Downloading ZeroDive"
+        folder=${SIGHTLINE_DIR:-$HOME/Sightline}
+        say "1 of 3: Downloading Sightline"
         mkdir -p "$folder"
         # Your keys and settings (.env and window.json) are not part of the download, so they stay.
-        curl -fL --progress-bar "https://codeload.github.com/ZeroTheGOAT/zero-dive/tar.gz/${ZERODIVE_REF:-main}" | tar -xz -C "$folder" --strip-components 1
+        curl -fL --progress-bar "https://codeload.github.com/ZeroTheGOAT/sightline/tar.gz/${SIGHTLINE_REF:-main}" | tar -xz -C "$folder" --strip-components 1
     fi
     cd "$folder"
     mkdir -p logs
@@ -49,20 +49,20 @@ main() {
     .uv/uv pip install --quiet --python .venv/bin/python -r requirements.txt
 
     say "3 of 3: Making the app"
-    app=/Applications/ZeroDive.app
+    app=/Applications/Sightline.app
     if [ ! -w /Applications ]; then
         mkdir -p "$HOME/Applications"
-        app=$HOME/Applications/ZeroDive.app
+        app=$HOME/Applications/Sightline.app
     fi
     # macOS ties your permissions to exactly this app, so an existing one that still fits is left alone.
     if [ "$(cat "$app/Contents/Resources/folder.txt" 2>/dev/null || true)" != "$folder" ]; then
         make_app "$app" "$folder"
     fi
 
-    say "ZeroDive is ready."
+    say "Sightline is ready."
     echo "It is in your Applications folder: $app"
-    echo "The first time, macOS asks you to allow Accessibility, Screen Recording and the microphone. ZeroDive opens the right page for you."
-    [ "${ZERODIVE_NO_START:-}" = 1 ] || open "$app"
+    echo "The first time, macOS asks you to allow Accessibility, Screen Recording and the microphone. Sightline opens the right page for you."
+    [ "${SIGHTLINE_NO_START:-}" = 1 ] || open "$app"
 }
 
 make_app() {
@@ -82,7 +82,7 @@ end run
 
 on launch_it()
 	set me_ to quoted form of POSIX path of (path to me)
-	set running_as to do shell script "cd \"$(cat " & me_ & "/Contents/Resources/folder.txt)\" && { ZERODIVE_APP=1 PYTHONUTF8=1 nohup .venv/bin/python -m zerodive >> logs/app.log 2>&1 < /dev/null & echo $!; }"
+	set running_as to do shell script "cd \"$(cat " & me_ & "/Contents/Resources/folder.txt)\" && { SIGHTLINE_APP=1 PYTHONUTF8=1 nohup .venv/bin/python -m sightline >> logs/app.log 2>&1 < /dev/null & echo $!; }"
 end launch_it
 
 on idle
@@ -101,25 +101,25 @@ on quit
 	continue quit
 end quit
 END
-    osacompile -s -o "$work/ZeroDive.app" "$work/app.applescript"
-    printf '%s' "$folder" > "$work/ZeroDive.app/Contents/Resources/folder.txt"
-    plist=$work/ZeroDive.app/Contents/Info.plist
+    osacompile -s -o "$work/Sightline.app" "$work/app.applescript"
+    printf '%s' "$folder" > "$work/Sightline.app/Contents/Resources/folder.txt"
+    plist=$work/Sightline.app/Contents/Info.plist
     set_key() { plutil -replace "$1" "$2" "$3" "$plist"; }
-    set_key CFBundleIdentifier -string io.github.zerothegoat.zerodive
-    set_key CFBundleName -string ZeroDive
-    set_key CFBundleDisplayName -string ZeroDive
+    set_key CFBundleIdentifier -string io.github.zerothegoat.sightline
+    set_key CFBundleName -string Sightline
+    set_key CFBundleDisplayName -string Sightline
     set_key LSUIElement -bool true
-    set_key NSMicrophoneUsageDescription -string "ZeroDive listens to what you ask it to do."
-    if .venv/bin/python -c 'import sys; from PIL import Image; im = Image.open("zerodive/zerodive.ico").convert("RGBA"); im.resize((512, 512), Image.Resampling.LANCZOS).save(sys.argv[1])' "$work/zerodive.icns"; then
-        cp "$work/zerodive.icns" "$work/ZeroDive.app/Contents/Resources/zerodive.icns"
-        rm -f "$work/ZeroDive.app/Contents/Resources/applet.icns" "$work/ZeroDive.app/Contents/Resources/Assets.car"
+    set_key NSMicrophoneUsageDescription -string "Sightline listens to what you ask it to do."
+    if .venv/bin/python -c 'import sys; from PIL import Image; im = Image.open("sightline/sightline.ico").convert("RGBA"); im.resize((512, 512), Image.Resampling.LANCZOS).save(sys.argv[1])' "$work/sightline.icns"; then
+        cp "$work/sightline.icns" "$work/Sightline.app/Contents/Resources/sightline.icns"
+        rm -f "$work/Sightline.app/Contents/Resources/applet.icns" "$work/Sightline.app/Contents/Resources/Assets.car"
         plutil -remove CFBundleIconName "$plist" 2>/dev/null || true
-        set_key CFBundleIconFile -string zerodive
+        set_key CFBundleIconFile -string sightline
     fi
     # An applet writes its variables into itself, which would break its signature and with it the permissions.
-    chmod a-w "$work/ZeroDive.app/Contents/Resources/Scripts/main.scpt"
-    codesign --force --sign - "$work/ZeroDive.app" 2>/dev/null
-    mv "$work/ZeroDive.app" "$app"
+    chmod a-w "$work/Sightline.app/Contents/Resources/Scripts/main.scpt"
+    codesign --force --sign - "$work/Sightline.app" 2>/dev/null
+    mv "$work/Sightline.app" "$app"
     rm -rf "$work"
 }
 

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from zerodive import app, hands
+from sightline import app, hands
 
 
 def test_motion_yields_pointer_without_pausing_the_task(monkeypatch):

@@ -2,9 +2,9 @@
 import pytest
 
 from test_goal import make  # noqa: F401 - make is a fixture
-from zerodive.agent import wants_answer
-from zerodive.runner import Result
-from zerodive.script import BadLine, parse, whole
+from sightline.agent import wants_answer
+from sightline.runner import Result
+from sightline.script import BadLine, parse, whole
 
 
 def test_a_text_over_several_lines_stays_whole():

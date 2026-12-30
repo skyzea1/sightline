@@ -2,7 +2,7 @@
 import time
 from types import SimpleNamespace
 
-from zerodive.overlay import _Painter
+from sightline.overlay import _Painter
 
 
 def painter():

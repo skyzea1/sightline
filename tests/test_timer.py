@@ -3,12 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from zerodive import runner as runner_module
-from zerodive.eyes import Control, Scene
-from zerodive.runner import Runner
-from zerodive.script import parse
-from zerodive.timer import Timer, part, said
-from zerodive.window import Window
+from sightline import runner as runner_module
+from sightline.eyes import Control, Scene
+from sightline.runner import Runner
+from sightline.script import parse
+from sightline.timer import Timer, part, said
+from sightline.window import Window
 
 
 def control(name, role="text", value="", top=0):

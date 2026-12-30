@@ -8,9 +8,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 from pretend_games import Catch, Jump, Pop
-from zerodive.blocks import Bad, check, find, palette, shrink
-from zerodive.learn import IMPROVE, SCORE, STUDY, Book, Learner, Refused, as_json, play
-from zerodive.system import MAC
+from sightline.blocks import Bad, check, find, palette, shrink
+from sightline.learn import IMPROVE, SCORE, STUDY, Book, Learner, Refused, as_json, play
+from sightline.system import MAC
 
 pytestmark = pytest.mark.skipif(MAC, reason="needs OpenCV")
 
@@ -153,7 +153,7 @@ def test_keys_are_let_go_when_it_is_stopped():
 
 
 def test_a_lucky_round_is_no_progress_and_a_busy_model_no_end(tmp_path):
-    from zerodive.models import ModelError
+    from sightline.models import ModelError
     book = Book("x", tmp_path)
     book.about, book.scores = {"better": "higher"}, [30.0, 42.0]
     learner = Learner(book, None, None, lambda w: None)
@@ -179,9 +179,9 @@ def test_a_lucky_round_is_no_progress_and_a_busy_model_no_end(tmp_path):
 def test_nothing_is_pressed_or_clicked_outside_the_game(monkeypatch):
     from contextlib import contextmanager
     from types import SimpleNamespace
-    from zerodive.hands import Stopped
-    from zerodive.learn import Window
-    from zerodive.system import keys
+    from sightline.hands import Stopped
+    from sightline.learn import Window
+    from sightline.system import keys
     did, front, on_top = [], [5], [5]
     quick = SimpleNamespace(move=lambda x, y: did.append((x, y)) or True, press=lambda down: did.append(down))
 

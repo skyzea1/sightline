@@ -2,9 +2,9 @@
 
     python bench/small_model.py ollama:qwen3-vl:2b-instruct [more models] [--fresh] [--full]
 
-Every task goes through ZeroDive's own loop. The pretend PC does each step only in name and says what ZeroDive's runner would say.
+Every task goes through Sightline's own loop. The pretend PC does each step only in name and says what Sightline's runner would say.
 right: the wanted step was done and nothing wrong before it. wrong: something else was clicked, typed, opened or closed.
-nothing: it gave up without doing harm. Only the list of controls is sent, no pictures. --fresh takes the tasks that were not used to tune ZeroDive.
+nothing: it gave up without doing harm. Only the list of controls is sent, no pictures. --fresh takes the tasks that were not used to tune Sightline.
 --full gives the model the long instructions that large models get.
 """
 import re
@@ -16,12 +16,12 @@ from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import agent as agent_module, runner as runner_module  # noqa: E402
-from zerodive.agent import ACTING, Agent  # noqa: E402
-from zerodive.eyes import Control, Scene  # noqa: E402
-from zerodive.models import Model  # noqa: E402
-from zerodive.runner import Apps, Result  # noqa: E402
-from zerodive.window import Window  # noqa: E402
+from sightline import agent as agent_module, runner as runner_module  # noqa: E402
+from sightline.agent import ACTING, Agent  # noqa: E402
+from sightline.eyes import Control, Scene  # noqa: E402
+from sightline.models import Model  # noqa: E402
+from sightline.runner import Apps, Result  # noqa: E402
+from sightline.window import Window  # noqa: E402
 
 APPS = ["Brave", "Google Chrome", "Calculator", "Notepad", "Paint", "Word", "WordPad", "Excel", "Spotify", "Steam", "Discord", "Settings",
         "File Explorer", "Task Manager", "Visual Studio Code", "Snipping Tool", "Photos", "Camera", "Clock", "Blender"]
@@ -139,7 +139,7 @@ TASKS = [  # task, screen, what must happen
 ]
 
 
-# Written after ZeroDive was tuned on the tasks above, and not used for that.
+# Written after Sightline was tuned on the tasks above, and not used for that.
 MAIL = screen("Inbox - Mail", "mail.exe", ["button Minimize | button Maximize | button Close", "button New mail | edit Search mail | button Filter | button Settings",
     "treeitem Inbox | treeitem Drafts | treeitem Sent | treeitem Archive | treeitem Spam",
     *[f"listitem {who}: {what} | text {when} | button Flag | button Archive | button Reply" for who, what, when in [
@@ -260,7 +260,7 @@ def main():
     assert runner_module.desktop is desk
     Agent._logs = staticmethod(lambda: False)
     if "--full" in sys.argv:
-        agent_module.CONFIG["ZERODIVE_PROMPT"] = "full"
+        agent_module.CONFIG["SIGHTLINE_PROMPT"] = "full"
     for spec in [x for x in sys.argv[1:] if not x.startswith("--")]:
         model = Model(spec)
         model.vision = False

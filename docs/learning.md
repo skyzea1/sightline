@@ -4,7 +4,7 @@
 
 Open a game in a window and say "Play this game". Windows only for now.
 
-1. The first time, ZeroDive watches one round and tries the keys and the mouse. That round is lost on purpose.
+1. The first time, Sightline watches one round and tries the keys and the mouse. That round is lost on purpose.
 2. The AI model writes a small program for the game. This takes a few minutes. The program looks at every picture on your PC and acts at once, because the model itself needs 1 to 2 seconds for a look.
 3. It plays up to 3 rounds, looks at what went wrong after each one, and changes the program. It stops when it has won.
 4. The best program is saved in the folder `skills`. The next time, it plays at once, one round, without asking the AI model how to play.
@@ -19,10 +19,10 @@ It does not win every game. Sites may record or publish what is played on them, 
 
 The rest of this page is about the older way, which is started from a terminal.
 
-ZeroDive can work out a game by itself, write a skill for it, and get better round by round. This is separate from the voice bar for now: it is started from a terminal.
+Sightline can work out a game by itself, write a skill for it, and get better round by round. This is separate from the voice bar for now: it is started from a terminal.
 
 ```powershell
-.venv\Scripts\python.exe -m zerodive.learn "dino game" --window Chrome --rounds 10
+.venv\Scripts\python.exe -m sightline.learn "dino game" --window Chrome --rounds 10
 ```
 
 - `--window` is a part of the title of the game's window. Without it, click the game within 5 seconds.
@@ -42,7 +42,7 @@ Press Esc to stop. The best version so far is kept.
 
 ## What a skill can do
 
-A skill is a list of rules made of fixed blocks: find things by colour, size, place and movement, then tap or hold a key, click, point or steer. It is not a program. It cannot open anything, use Esc, Alt, Ctrl or the Windows key, or act outside the window of the game. For aim trainers it chooses between the ways to aim that ZeroDive already has.
+A skill is a list of rules made of fixed blocks: find things by colour, size, place and movement, then tap or hold a key, click, point or steer. It is not a program. It cannot open anything, use Esc, Alt, Ctrl or the Windows key, or act outside the window of the game. For aim trainers it chooses between the ways to aim that Sightline already has.
 
 ## Limits
 

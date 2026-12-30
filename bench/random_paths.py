@@ -23,11 +23,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accuracy import BROWSER, only, wait_for_idle  # noqa: E402
-from zerodive import win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
-from zerodive.runner import Runner  # noqa: E402
-from zerodive.script import parse  # noqa: E402
+from sightline import win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
+from sightline.runner import Runner  # noqa: E402
+from sightline.script import parse  # noqa: E402
 
 TITLE = "Random paths"
 PAGE = r"""<!doctype html><meta charset="utf-8"><title>Random paths</title><body style="margin:0;overflow:hidden"><canvas id="c"></canvas><script>
@@ -96,7 +96,7 @@ def main() -> int:
     wait_for_idle()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    profile, start = tempfile.mkdtemp(prefix="zerodive-chrome-"), win32.cursor()
+    profile, start = tempfile.mkdtemp(prefix="sightline-chrome-"), win32.cursor()
     eyes, hands = Eyes(), Hands()
     only(hands, TITLE)
     browser = subprocess.Popen([BROWSER, f"--user-data-dir={profile}", "--no-first-run", "--disable-sync", "--no-default-browser-check",

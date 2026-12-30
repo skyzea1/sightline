@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from test_goal import make  # noqa: F401 - make is a fixture
-from zerodive.allow import foreign, kinds
-from zerodive.files import Downloads, find
-from zerodive.runner import LOADS, Result, Runner
-from zerodive.script import parse
+from sightline.allow import foreign, kinds
+from sightline.files import Downloads, find
+from sightline.runner import LOADS, Result, Runner
+from sightline.script import parse
 
 
 def test_it_knows_what_has_arrived_and_what_is_still_coming(tmp_path):

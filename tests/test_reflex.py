@@ -6,14 +6,14 @@ import numpy as np
 import pytest
 
 from test_goal import control, make  # noqa: F401 - make is a fixture
-from zerodive import reflex
-from zerodive.reflex import find_way, solve_tiles
-from zerodive.eyes import Scene
-from zerodive.result import Miss, Result, Unseen
-from zerodive.runner import Runner, View
-from zerodive.script import BadLine, parse
-from zerodive.shapes import ink, moved_to, shapes
-from zerodive.system import MAC
+from sightline import reflex
+from sightline.reflex import find_way, solve_tiles
+from sightline.eyes import Scene
+from sightline.result import Miss, Result, Unseen
+from sightline.runner import Runner, View
+from sightline.script import BadLine, parse
+from sightline.shapes import ink, moved_to, shapes
+from sightline.system import MAC
 
 RED, BLUE, GREEN, DARK, PALE = (217, 32, 32), (28, 95, 212), (90, 143, 90), (11, 93, 30), (232, 238, 232)
 RECT = (100, 50, 900, 650)
@@ -44,7 +44,7 @@ class World:
 
 @pytest.fixture
 def play(monkeypatch):
-    monkeypatch.setattr("zerodive.runner.Apps._load", lambda self: self._ready.set())
+    monkeypatch.setattr("sightline.runner.Apps._load", lambda self: self._ready.set())
     monkeypatch.setattr(reflex.desktop, "foreground", lambda: 1)
     monkeypatch.setattr(reflex.desktop, "frame_rect", lambda hwnd: RECT)
     monkeypatch.setattr(Runner, "_ready", lambda self: None)
@@ -497,7 +497,7 @@ def test_it_does_not_close_the_window_it_works_in(play, line):
 def test_a_game_it_knows_is_played_without_asking_the_model(play, monkeypatch, source, amount, asks, rounds):
     from contextlib import nullcontext
 
-    from zerodive import gamer, stage
+    from sightline import gamer, stage
     seen = {}
 
     class Learner:

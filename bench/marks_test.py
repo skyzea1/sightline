@@ -6,13 +6,13 @@ import sys
 import time
 from pathlib import Path
 
-os.environ["ZERODIVE_SHOW_IN_CAPTURE"] = "1"
+os.environ["SIGHTLINE_SHOW_IN_CAPTURE"] = "1"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import numpy as np  # noqa: E402
 from accuracy import Bench, events, wait_event  # noqa: E402
-from zerodive import win32  # noqa: E402
-from zerodive.overlay import Overlay  # noqa: E402
+from sightline import win32  # noqa: E402
+from sightline.overlay import Overlay  # noqa: E402
 
 ORANGE = np.array([255, 106, 0])
 

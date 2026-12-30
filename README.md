@@ -1,4 +1,4 @@
-<h1 align="center"><img src="launcher/logo.png" width="460" alt="ZeroDive"></h1>
+<h1 align="center"><img src="launcher/logo.png" width="460" alt="Sightline"></h1>
 
 <p align="center"><b>Voice-first & background multitasking Windows desktop agent, powered by any AI model.</b></p>
 
@@ -20,16 +20,16 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-> **Fork notice:** This repository (`skyzea1/zero-dive`) is an actively enhanced, security-audited Windows fork of [ZeroTheGOAT/zero-dive](https://github.com/ZeroTheGOAT/zero-dive) (MIT License). All releases are built transparently from source via GitHub Actions on `windows-latest` with SHA-256 verification. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE).
+> **Fork notice:** This repository (`skyzea1/sightline`) is an actively enhanced, security-audited Windows fork of [ZeroTheGOAT/zero-dive](https://github.com/ZeroTheGOAT/zero-dive) (MIT License). All releases are built transparently from source via GitHub Actions on `windows-latest` with SHA-256 verification. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE).
 
 ---
 
 ## Installation
 
-Download the latest release from [**GitHub Releases**](https://github.com/skyzea1/zero-dive/releases/latest) — **no Python installation required**:
+Download the latest release from [**GitHub Releases**](https://github.com/skyzea1/sightline/releases/latest) — **no Python installation required**:
 
-- **Windows Installer (`ZeroDive-vX.Y.Z-Setup.exe`)** — Per-user Inno Setup installer (`%LOCALAPPDATA%\Programs\ZeroDive`), no Admin rights required, Start Menu shortcut, clean uninstaller, and built-in in-app updates.
-- **Standalone Portable (`ZeroDive-vX.Y.Z-Portable.exe`)** — Single self-contained `.exe` you can run from any folder.
+- **Windows Installer (`Sightline-vX.Y.Z-Setup.exe`)** — Per-user Inno Setup installer (`%LOCALAPPDATA%\Programs\Sightline`), no Admin rights required, Start Menu shortcut, clean uninstaller, and built-in in-app updates.
+- **Standalone Portable (`Sightline-vX.Y.Z-Portable.exe`)** — Single self-contained `.exe` you can run from any folder.
 - **In-App Updates:** Open **Settings → Check for updates** anytime to download, SHA-256 verify, and install the latest version automatically.
 
 ---
@@ -38,8 +38,8 @@ Download the latest release from [**GitHub Releases**](https://github.com/skyzea
 
 ### 1. Background Multitasking & Virtual Ghost Cursor
 - **Cursorless UIA execution (`Keep mine (UIA + snap)`):** Clicks buttons, switches tabs, toggles checkboxes, and fills form fields directly via Windows UI Automation (`InvokePattern`, `ValuePattern.SetValue`) on cached element handles—without moving your physical mouse or stealing foreground focus.
-- **Click-through Virtual Ghost Cursor:** A translucent glowing pointer + ripple ring (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) shows where ZeroDive acts in the background while your real cursor stays 100% yours. Toggle anytime in **Settings → Advanced & API settings**.
-- **Pinned Window & Browser Tab Tracking:** Pins your target `HWND` and Chromium `TabItem` at task start, resolves inactive tabs via `focus`, and lets you keep typing in another app while ZeroDive finishes the job.
+- **Click-through Virtual Ghost Cursor:** A translucent glowing pointer + ripple ring (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) shows where Sightline acts in the background while your real cursor stays 100% yours. Toggle anytime in **Settings → Advanced & API settings**.
+- **Pinned Window & Browser Tab Tracking:** Pins your target `HWND` and Chromium `TabItem` at task start, resolves inactive tabs via `focus`, and lets you keep typing in another app while Sightline finishes the job.
 - Read more: [docs/MULTITASKING.md](docs/MULTITASKING.md)
 
 ### 2. Universal Prompt Caching, Auto Context & 80% Batch Compaction
@@ -49,7 +49,7 @@ Download the latest release from [**GitHub Releases**](https://github.com/skyzea
 - Read more: [docs/CACHING_AND_CONTEXT.md](docs/CACHING_AND_CONTEXT.md)
 
 ### 3. Security & Windows DPAPI Encrypted Key Storage
-- **Encrypted at rest:** API keys are encrypted via Windows **DPAPI** (`CryptProtectData`) bound to your Windows user profile in `%LOCALAPPDATA%\ZeroDive\secrets.dpapi`, with seamless automatic migration from legacy plaintext `.env` files.
+- **Encrypted at rest:** API keys are encrypted via Windows **DPAPI** (`CryptProtectData`) bound to your Windows user profile in `%LOCALAPPDATA%\Sightline\secrets.dpapi`, with seamless automatic migration from legacy plaintext `.env` files.
 - **Automatic log redaction:** Secrets and API key patterns are scrubbed from session logs, provider error dialogs, and saved chat histories.
 - **Safety confirmations:** Risky clicks (send, delete, purchase, terminal commands) require explicit confirmation before executing.
 - Read more: [docs/SECURITY.md](docs/SECURITY.md)

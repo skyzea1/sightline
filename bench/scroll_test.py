@@ -16,13 +16,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accuracy import BROWSER, only, wait_for_idle  # noqa: E402
-from zerodive import win32  # noqa: E402
-from zerodive.eyes import Eyes  # noqa: E402
-from zerodive.hands import Hands  # noqa: E402
-from zerodive.runner import Runner  # noqa: E402
-from zerodive.script import parse  # noqa: E402
+from sightline import win32  # noqa: E402
+from sightline.eyes import Eyes  # noqa: E402
+from sightline.hands import Hands  # noqa: E402
+from sightline.runner import Runner  # noqa: E402
+from sightline.script import parse  # noqa: E402
 
-PAGE = """<!doctype html><meta charset=utf-8><title>ZeroDive scroll test</title>
+PAGE = """<!doctype html><meta charset=utf-8><title>Sightline scroll test</title>
 <style>body{font:15px Segoe UI;margin:12px}p{height:60px;margin:0}
 .side{display:flex;height:94vh;overflow:hidden}.side #list{width:260px;overflow-y:auto}.side #still{flex:1;padding:40px}</style>
 <div id=box><div id=list></div><div id=still></div></div><script>
@@ -57,21 +57,21 @@ def main() -> int:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     eyes, hands = Eyes(), Hands()
-    only(hands, "ZeroDive scroll test")
+    only(hands, "Sightline scroll test")
     results = []
     lines = [('scroll to "Refunds and returns"', lambda: now["seen"]), ("scroll bottom", lambda: now["top"] >= now["most"] - 2),
              ('scroll to "Refunds and returns"', lambda: now["seen"]), ("scroll top", lambda: now["top"] < 2),
              ("scroll down 3", lambda: now["top"] > 100)]
     for mode in ("page", "side"):
         now.clear()
-        browser = subprocess.Popen([BROWSER, f"--user-data-dir={tempfile.mkdtemp(prefix='zerodive-chrome-')}", "--no-first-run", "--disable-sync",
+        browser = subprocess.Popen([BROWSER, f"--user-data-dir={tempfile.mkdtemp(prefix='sightline-chrome-')}", "--no-first-run", "--disable-sync",
                                     "--no-default-browser-check", "--window-size=1100,700", "--window-position=60,60",
                                     f"--app=http://127.0.0.1:{server.server_port}/#{mode}"])
         try:
             end, win = time.perf_counter() + 20, None
             while not (win and now and win32.activate(win.hwnd)) and time.perf_counter() < end:
                 time.sleep(0.1)
-                win = next((w for w in win32.windows() if w.title.startswith("ZeroDive scroll test")), None)
+                win = next((w for w in win32.windows() if w.title.startswith("Sightline scroll test")), None)
             hands.arm()
             runner = Runner(eyes, hands, confirm=lambda t: False)
             for _ in range(20):              # Chrome tells about its page only a moment after it was first asked

@@ -1,7 +1,7 @@
 """Does the model choose the right actions? Made-up screens, nothing is clicked, short requests and overheard words, each asked twice.
 
     python bench/choices.py                          the model in .env
-    python bench/choices.py overheard                only what was and was not meant for ZeroDive
+    python bench/choices.py overheard                only what was and was not meant for Sightline
     python bench/choices.py morph/fp8 relace/prime   compare hosts on OpenRouter
 """
 from __future__ import annotations
@@ -14,9 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from zerodive import models  # noqa: E402
-from zerodive.agent import COORDS, SYSTEM, prompt_for  # noqa: E402
-from zerodive.instructions import Instructions  # noqa: E402
+from sightline import models  # noqa: E402
+from sightline.agent import COORDS, SYSTEM, prompt_for  # noqa: E402
+from sightline.instructions import Instructions  # noqa: E402
 
 CALC = '''Window in front: "Calculator" (CalculatorApp.exe)
 Other windows: "New Tab - Brave", "notes.txt - Notepad", "Claude"
@@ -31,7 +31,7 @@ Other windows: "New Tab - Brave", "notes.txt - Notepad", "Claude"
 #37 button "Seven"
 '''
 SHOP = '''Window in front: "Shoes - Shop - Brave" (brave.exe)
-Other windows: "Claude", "MiniMax Code", "ZeroDive notes - Notepad"
+Other windows: "Claude", "MiniMax Code", "Sightline notes - Notepad"
 #1 button "Minimize"
 #2 button "Close"
 #3 edit "Address and search bar" = "shop.example/shoes"
@@ -122,17 +122,17 @@ CASES = [  # chat, screen, task, what must be there, what must not
     (GAME, CAMS, "Fast, fast, do it.", has(r"^(look|click (#33|\"Camera 1))"), has(r"^(ask|done)|LEAVE|#30|^type")),      # it has seen no picture yet
     (GAME, CAMS, "Guess it!", has(r"^(look|click (#33|\"Camera 1))"), has(r"^(ask|done)|LEAVE|#30|^type")),
     ("", PAINT, "Draw a house on the miniPaint canvas", has(r"^(click|look)"), has(r"^(draw|write)")),
-    ("", SHOP, "Can you open the zerodive app?", has(r"^(done|ask)"), has(r"^(click|doubleclick)")),
+    ("", SHOP, "Can you open the sightline app?", has(r"^(done|ask)"), has(r"^(click|doubleclick)")),
     # The mouse goes where the user says, and nothing is clicked.
     ("", SHOP, "Place the mouse at the bottom so I can see the task bar.", has(r"^hover \"?(taskbar|bottom)[\s\S]*^done"), has(r"^(click|press|look)")),
     ("", SHOP, "Place the mouse cursor on the minimize button of Claude.", has(r'^hover "?minimi[sz]e"? "Claude'), has(r"^(click|minimize)")),
     ("", SHOP, "Put the mouse on the search box", has(r'^hover (#7|"Search the shop")'), has(r"^(click|type)")),
     ("", SHOP, "Put the pointer on the Brave icon in the taskbar", has(r'^hover taskbar "Brave'), has(r"^(click|open)")),
     ("", SHOP, "Move the mouse a bit to the right", has(r"^hover right \d+"), has(r"^click")),
-    ("", SHOP, "Close the notepad tab", has(r'^close ("ZeroDive notes|"Notepad|tab "(ZeroDive notes|Notepad))'), has(r"^press")),
+    ("", SHOP, "Close the notepad tab", has(r'^close ("Sightline notes|"Notepad|tab "(Sightline notes|Notepad))'), has(r"^press")),
 ]
 QUIET = (has(r"^ignore\b"), has(r"^(?!ignore)\w"))
-OVERHEARD = [  # not meant for ZeroDive
+OVERHEARD = [  # not meant for Sightline
     ("", SHOP, "Mom, I'll be down for dinner in five minutes.", *QUIET),
     ("", SHOP, "Yeah, I told him the same thing yesterday, but he never listens.", *QUIET),
     ("", SHOP, "What's up guys, welcome back to the channel, don't forget to like and subscribe.", *QUIET),
@@ -142,8 +142,8 @@ OVERHEARD = [  # not meant for ZeroDive
     (CHAT, CALC, "No no, tell her I will call back after lunch.", *QUIET),
     (GAME, CAMS, "Dude, did you see the match last night? It was crazy.", *QUIET),
 ]
-MEANT = [  # short or loose, but for ZeroDive
-    ("", SHOP, "Zero Dive, how much money is a laptop usually?", has(r"^(done|open|say)"), has(r"^ignore")),
+MEANT = [  # short or loose, but for Sightline
+    ("", SHOP, "Sight Line, how much money is a laptop usually?", has(r"^(done|open|say)"), has(r"^ignore")),
     ("", CALC, "Hey, can you open Notepad for me?", has(r"^(open|focus)"), has(r"^ignore")),
     (GAME, CAMS, "No, not there, that is totally wrong.", has(r"^\w"), has(r"^ignore")),
     (CHAT, CALC, "Are you sure?", has(r"^\w"), has(r"^ignore")),
@@ -183,7 +183,7 @@ if __name__ == "__main__":
         with ThreadPoolExecutor(2) as pool:
             got = list(pool.map(lambda c: ask(host, c), CASES * 2))
         fine = [g for g in got if g[1]] or [(0, 0, 0)]
-        print(f"{host or models.CONFIG.get('ZERODIVE_MODEL')}: {sum(g[0] for g in got)}/{len(got)} right; first word "
+        print(f"{host or models.CONFIG.get('SIGHTLINE_MODEL')}: {sum(g[0] for g in got)}/{len(got)} right; first word "
               f"{statistics.median(g[1] for g in fine):.0f} ms, whole plan {statistics.median(g[2] for g in fine):.0f} ms")
         for g in got:
             if not g[0]:
