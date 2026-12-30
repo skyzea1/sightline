@@ -12,6 +12,7 @@ import weakref
 from contextlib import closing, suppress
 from pathlib import Path
 
+from . import cache
 from .models import LEVELS, IncompleteReply, Model, ModelError, Offer, Timing
 
 
@@ -124,7 +125,7 @@ def offers() -> list[Offer]:
                 name = row.get("model") or row["id"]
                 levels = [item["reasoningEffort"] for item in row.get("supportedReasoningEfforts", [])]
                 offer = Offer(name, row.get("displayName") or name, vision="image" in row.get("inputModalities", []),
-                              levels=[x for x in LEVELS if x in levels])
+                              levels=[x for x in LEVELS if x in levels], context=cache.extract_model_context(row))
                 found.insert(0 if row.get("isDefault") else len(found), offer)
             cursor = page.get("nextCursor")
             if not cursor:
@@ -158,7 +159,8 @@ class Client:
                 self.idle.close()
                 self.idle = None
 
-    def stream(self, model: Model, system, text, image, earlier, effort, max_tokens):
+    def stream(self, model: Model, system, text, image, earlier, effort, max_tokens,
+               history: list[dict] | None = None, session_id: str = ""):
         model.tick()
         model.timing = timing = Timing()
         started = time.monotonic()
@@ -177,7 +179,14 @@ class Client:
             if model.name != "default":
                 options["model"] = model.name
             thread = server.call("thread/start", options, model.tick)["thread"]["id"]
-            params = {"threadId": thread, "input": _input(text, image, earlier)}
+            full_text = text
+            if history:
+                prior = []
+                for m in history:
+                    role = "User" if m.get("role") == "user" else "Assistant"
+                    prior.append(f"{role}: {cache._extract_text_only(m.get('content', ''))}")
+                full_text = "\n\n".join(prior) + "\n\n" + text
+            params = {"threadId": thread, "input": _input(full_text, image, earlier)}
             if effort:
                 params["effort"] = effort
             turn = server.call("turn/start", params, model.tick)["turn"]["id"]
@@ -214,7 +223,7 @@ def _reply(server, model, thread, turn, timing, started):
         elif method == "thread/tokenUsage/updated":
             usage = data["tokenUsage"]["last"]
             timing.tokens_in, timing.tokens_out = usage["inputTokens"], usage["outputTokens"]
-            timing.tokens_cached = usage.get("cachedInputTokens", 0)
+            timing.tokens_cached = cache.normalize_cached_tokens(usage)
         elif method == "turn/completed" and data["turn"]["id"] == turn:
             result = data["turn"]
             if result["status"] != "completed":

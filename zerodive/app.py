@@ -16,7 +16,7 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw, ImageTk
 
-from . import ink, models, updater
+from . import cache, ink, models, updater
 from .agent import NEW_CHAT_ASKED, NEW_WORDS, NO_REQUEST, NOT_MEANT, STOPPED, Agent, beside, complete, early_motion, first_steps, opens_first, steering, wants_answer
 from .allow import ALWAYS
 from .eyes import Eyes
@@ -212,11 +212,11 @@ class App:
         x = tk.Label(self.closer, bg=BG, cursor="hand2", bd=0, padx=0, pady=0)
         on_label(x, CLOSE, px(9), INK)
         x.pack(fill="both", expand=True)
-        x.hint = "Close ZeroDive"
-        self._hints(x, self.quit)
+        x.hint = "Hide to tray"
+        self._hints(x, self.hide_to_tray)
         for part in (self.card, self.closer):
             part.withdraw()
-            part.protocol("WM_DELETE_WINDOW", self.quit)
+            part.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
             if MAC and part is self.card:          # the settings in it need the keyboard
                 desktop.no_frame(part)
             else:
@@ -281,7 +281,7 @@ class App:
                 for part in (self.entry, self.status):
                     part.bind(press, lambda _e: self._menu() or "break")
 
-        r.protocol("WM_DELETE_WINDOW", self.quit)
+        r.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         # Shown once out of sight, so that it knows its width before the first text has to be measured.
         # A Mac paints nothing in a window that is on no screen, so there it is see-through instead.
         aside = "+0+40" if MAC else "+-9000+-9000"
@@ -495,10 +495,19 @@ class App:
                     self.panel.main()
             self.ui.put(notify)
 
+    def hide_to_tray(self) -> None:
+        """Minimize the floating bar to the system tray (quit completely via the tray menu)."""
+        if not self.tray:
+            self.quit()
+            return
+        if not self.bar_hidden:
+            self.toggle_bar()
+
     def toggle_bar(self) -> None:
         """Show or hide the floating bar from the system tray."""
         self.bar_hidden = not self.bar_hidden
         if self.bar_hidden:
+            self._hide_stats_pop()
             if self.panel.shown:
                 self.panel.close()
             self.back.visible(False)
@@ -766,7 +775,8 @@ class App:
                     self.model.levels = [x for x in self.model.levels if x != effort]
                 if keep:
                     self.model = keep
-                    brain = {**known, "model": spec, "effort": keep.effort, "vision": keep.vision}
+                    self._refresh_ctx_max()
+                    brain = {**known, "model": spec, "effort": keep.effort, "vision": keep.vision, "context": keep.context}
                     CHOICE.clear()
                     CHOICE.update(brain)
                     self._save(brain=brain)
@@ -1605,12 +1615,23 @@ class App:
 
 
     # --- session stats footer & local model memory controls ---------------------------------
-    @staticmethod
-    def _fresh_stats() -> dict:
+    def _active_ctx_max(self) -> int:
+        m = getattr(self, "model", None)
+        m_ctx = getattr(m, "context", 0) if m else 0
+        disp, _, _ = cache.resolve_memory_limit(m_ctx, models.CONFIG.get("ZERODIVE_MEMORY", "auto"))
+        return disp
+
+    def _refresh_ctx_max(self) -> None:
+        if hasattr(self, "stats"):
+            self.stats["ctx_max"] = self._active_ctx_max()
+            if self._stats_visible():
+                self._draw_stats_bar()
+
+    def _fresh_stats(self) -> dict:
         return {
             "turns": 0, "steps": 0, "llm_ms": 0.0, "ttft_sum": 0.0, "ttft_n": 0,
             "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0,
-            "last_in": 0, "sys_tok": 0, "screen_tok": 0, "chat_tok": 0, "ctx_max": 450000,
+            "last_in": 0, "sys_tok": 0, "screen_tok": 0, "chat_tok": 0, "ctx_max": self._active_ctx_max(),
         }
 
     @staticmethod

@@ -12,12 +12,15 @@ import statistics
 import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 import httpx
+
+from . import cache
 
 if TYPE_CHECKING:
     from .codex import Client as CodexClient
@@ -367,6 +370,7 @@ class Offer:
     levels: list[str] | None = None
     most: int = 0            # the longest reply it can write, thinking included
     created: float = 0
+    context: int = 0         # maximum context window length reported by provider
 
 
 def _rows(provider: str, params: dict | None = None) -> list[dict]:
@@ -521,7 +525,7 @@ def list_models(provider: str) -> list[Offer]:
         if fw:
             acct, kind, slug = fw.groups()
             raw_title = f"{slug} (router)" if kind == "routers" else slug
-        offer = Offer(name, raw_title, created=m.get("created") or 0)
+        offer = Offer(name, raw_title, created=m.get("created") or 0, context=cache.extract_model_context(m))
         # Read per-model reasoning / vision metadata from any provider API that supplies it
         if m.get("supports_image_input") is False:
             offer.vision = False
@@ -591,6 +595,8 @@ class Model:
         else:
             self.levels = levels_of(self.provider, self.name)
         self.most = known.get("most") or 0
+        self.context = cache.resolve_context_window(self.provider, self.name, known.get("context") or 0)
+        self.session_id = uuid.uuid4().hex
         self.effort, self.refused = effort, False
         self.thinking = False            # it is thinking right now
         self.tick = lambda: None         # the agent puts its "was I stopped?" here
@@ -648,6 +654,10 @@ class Model:
             raise ModelError("it sent an empty answer")
         return time.perf_counter() - started
 
+    def rotate_session(self) -> str:
+        self.session_id = uuid.uuid4().hex
+        return self.session_id
+
     def close(self) -> None:
         if self.provider == "codex":
             return self.codex.close()
@@ -669,7 +679,8 @@ class Model:
         SETTINGS.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     def stream(self, system: str, text: str, image: str = "", max_tokens: int = 1200, tries: int = 4,
-               earlier: list[tuple[str, str]] = (), think: bool = True, deep: bool = False) -> Iterator[str]:
+               earlier: list[tuple[str, str]] = (), think: bool = True, deep: bool = False,
+               history: list[dict] | None = None, session_id: str = "") -> Iterator[str]:
         """Yield the reply as it is written. Closing the generator stops the request. `earlier`: older pictures, each with a few words.
         Without `think` it answers at once, where the model can do that, whatever effort was chosen. `deep`: this once it thinks, also when
         thinking is off."""
@@ -678,13 +689,15 @@ class Model:
             extra, room = {k: v for k, v in self._switches(PROVIDERS[self.provider], "low").items() if k in ("reasoning", "reasoning_effort", "thinking")}, 2 * ROOM["low"]
         if self.provider == "codex":
             effort = "none" if quick else extra.get("reasoning_effort", self.effort)
-            yield from self.codex.stream(self, system, text, image, earlier, effort, max_tokens)      # it listens for a stop itself
+            yield from self.codex.stream(self, system, text, image, earlier, effort, max_tokens,
+                                         history=history, session_id=session_id or self.session_id)      # it listens for a stop itself
             return
         over, got = threading.Event(), queue.Queue()
 
         def read() -> None:
             try:
-                for piece in self._read(over, text, image, earlier, system, max_tokens, tries, quick, room, extra):
+                for piece in self._read(over, text, image, earlier, system, max_tokens, tries, quick, room, extra,
+                                        history=history, session_id=session_id or self.session_id):
                     got.put((piece, None))
                 got.put((None, None))
             except BaseException as e:  # noqa: BLE001 - it is raised where the reply is read
@@ -707,7 +720,8 @@ class Model:
             over.set()
             self.thinking = False
 
-    def _read(self, over, text, image, earlier, system, max_tokens, tries, quick, room, extra) -> Iterator[str]:
+    def _read(self, over, text, image, earlier, system, max_tokens, tries, quick, room, extra,
+              history: list[dict] | None = None, session_id: str = "") -> Iterator[str]:
         """The request itself. Once `over` is set nobody wants the reply any more: it is dropped, and not asked for again."""
         def go_on() -> None:
             if over.is_set():
@@ -719,16 +733,26 @@ class Model:
             for words, picture in [*earlier, ("The screen now:" if earlier else "", image)]:
                 content += [{"type": "text", "text": words}] if words else []
                 content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + picture}})
+        msgs = [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": content}]
         body = {"model": self.name, "stream": True, "max_tokens": max_tokens if quick else self._length(max_tokens + room), "stream_options": {"include_usage": True},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}
+                "messages": msgs}
         self.timing, unseen = Timing(), False
         t = self.timing
+        cmode = cache.active_custom_cache_mode(CONFIG, self.url) if self.provider in ("custom", "ollama", "lmstudio") else "auto"
+        skip_cache_hints = False
         for attempt in range(4):
             go_on()
             started, got_text, ended, complete = time.perf_counter(), False, "", False
             last = attempt >= tries - 1
+            merged = {**body, **(self.quick if quick else self.extra), **extra}
+            wire_body, wire_headers = cache.cache_adapter(
+                self.provider, self.name, self.url, merged,
+                session_id=session_id or self.session_id,
+                cache_mode="clean" if skip_cache_hints else cmode,
+            )
+            req_headers = {**wire_headers, "Content-Type": "application/json"}
             try:
-                with self.http.stream("POST", self.url + "/chat/completions", json={**body, **(self.quick if quick else self.extra), **extra}) as r:
+                with self.http.stream("POST", self.url + "/chat/completions", content=cache.deterministic_json(wire_body).encode("utf-8"), headers=req_headers) as r:
                     if r.status_code >= 400:
                         problem = r.read().decode("utf-8", "replace")[:400]
                         if r.status_code in (400, 422) and extra and attempt < 3:
@@ -739,12 +763,15 @@ class Model:
                             body["max_tokens"] = self._length(max_tokens)
                             tries = max(tries, attempt + 2)
                             continue
+                        if r.status_code in (400, 422) and not skip_cache_hints and attempt < 3 and re.search(r"cache_control|prompt_cache_key", problem, re.I):
+                            skip_cache_hints, tries = True, max(tries, attempt + 2)
+                            continue
                         if r.status_code in (400, 422) and attempt < 3 and self._drop_unsupported(problem, body, max_tokens):
                             tries = max(tries, attempt + 2)
                             continue
-                        if r.status_code in (400, 422) and attempt < 3 and isinstance(body["messages"][1]["content"], list):
+                        if r.status_code in (400, 422) and attempt < 3 and isinstance(body["messages"][-1]["content"], list):
                             # Some hosts refuse every picture without naming it as the reason. The words alone may still do.
-                            body["messages"][1]["content"], unseen, tries = text + UNSENT, True, max(tries, attempt + 2)
+                            body["messages"][-1]["content"], unseen, tries = text + UNSENT, True, max(tries, attempt + 2)
                             continue
                         if r.status_code == 402 and "in-flight" in problem and not last:
                             self.sleep(0.5)          # little credit is left, and the speech is still being written down
@@ -772,8 +799,9 @@ class Model:
                         if chunk.get("error"):
                             raise ModelError(f"{self.provider}: {str(chunk['error'])[:300]}")
                         if use := chunk.get("usage"):
-                            t.tokens_in, t.tokens_out = use.get("prompt_tokens", 0), use.get("completion_tokens", 0)
-                            t.tokens_cached = (use.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0
+                            t.tokens_in = use.get("prompt_tokens") or use.get("input_tokens") or t.tokens_in
+                            t.tokens_out = use.get("completion_tokens") or use.get("output_tokens") or t.tokens_out
+                            t.tokens_cached = cache.normalize_cached_tokens(use, r.headers) or t.tokens_cached
                         for choice in chunk.get("choices") or []:
                             delta = choice.get("delta") or {}
                             piece = delta.get("content")
@@ -787,6 +815,8 @@ class Model:
                                 if not got_text:
                                     got_text, t.first = True, (time.perf_counter() - started) * 1000
                                 yield piece
+                    if not t.tokens_cached:
+                        t.tokens_cached = cache.normalize_cached_tokens(None, r.headers)
                     t.total = (time.perf_counter() - started) * 1000
                     if ended == "length" and not got_text and self.quick and not quick and attempt < 3:
                         quick, body["max_tokens"] = True, max_tokens     # it thought until its reply was full: once more, without
@@ -835,12 +865,12 @@ class Model:
                     self.refused, self.room = bool(self.effort), max(self.room, ROOM["high"])
                     body["max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"] = self._length(words)
                 return True
-        content = body["messages"][1]["content"]
+        content = body["messages"][-1]["content"]
         if isinstance(content, list) and len(content) > 2 and "image" in low:
-            body["messages"][1]["content"] = [content[0], content[-1]]        # perhaps it takes only one picture
+            body["messages"][-1]["content"] = [content[0], content[-1]]        # perhaps it takes only one picture
             return True
         if isinstance(content, list) and "image" in low:
-            body["messages"][1]["content"], self.vision = content[0]["text"] + UNSENT, False
+            body["messages"][-1]["content"], self.vision = content[0]["text"] + UNSENT, False
             return True
         if "max_completion_tokens" in low and "max_tokens" in body:
             body["max_completion_tokens"] = body.pop("max_tokens")

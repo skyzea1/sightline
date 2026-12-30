@@ -24,7 +24,7 @@ from .script import Action, BadLine, Target, parse, place_named, whole
 from .system import MAC, desktop
 from .pointing import is_small, points, under
 from .voice import means_stop, plain, unfinished
-from . import benchmark, brief, ground, webosu
+from . import benchmark, brief, cache, ground, webosu
 
 _INSTRUCTIONS = """You are ZeroDive. You operate a Windows PC for its user. You are given a task, what has been done, and the screen as a list of controls.
 Reply ONLY with actions, one per line, no other text. Each line runs as soon as you finish writing it.
@@ -750,6 +750,7 @@ class Agent:
         self._forget_pages()
         self.on_ignore = lambda going_on: None      # the words were not meant for ZeroDive; it goes on with this earlier task, if any
         self.on_usage = None                         # optional callback(dict) after each model turn for live stats
+        self.cache_history = cache.ConversationHistory()
         self.turning, self.newer = threading.Lock(), lambda: False      # is there already a newer request? The lock is held while one comes in
         self.halted = lambda: ""         # why the user stopped the present task, also when that was before it began to act
         self._last = "", 0.0             # the user's last request, and when it ended
@@ -830,6 +831,9 @@ class Agent:
         self.runner.allowed.clear()
         self.runner.steps.clear()
         self.runner.clear_pin()
+        self.cache_history.reset()
+        if self.model and hasattr(self.model, "rotate_session"):
+            self.model.rotate_session()
 
     @property
     def _pursuing(self) -> bool:
@@ -1670,14 +1674,30 @@ class Agent:
             # Use the user's chosen effort for corrections, multi-step planning and recovery.
             rules = self.runner.instructions
             think = failures >= 2 or len(uncertain.points) >= 2 or turns == 1 and bool(self._doubted or self.during or rules.multiple)
-            # An ordinary step sees only the screen now: earlier pictures cost time and money, and look brings them.
-            earlier = self._earlier(self.MAX_SHOTS if think else self.QUICK_SHOTS) if image and needed and not rules.replace else []
+            # Prior screenshots already live untouched in append-only cache_history; only attach earlier if history is empty.
+            earlier = self._earlier(self.MAX_SHOTS if think else self.QUICK_SHOTS) if (image and needed and not rules.replace and not self.cache_history.messages) else []
             more = bool(self.shots) and not (earlier or rules.replace)
             if image and not self.live:
                 if self._keep(image, scene):
                     earlier = earlier[:-1]       # no need to send the same picture twice
                     note += "\nThe picture looks unchanged since the previous observation. Check the actual outcome before repeating input."
+            ctx_display_max, eff_budget, _ = self._active_context_limits()
             text = self._prompt(self.task, scene, note + (f"\n{told}" if told else ""), bool(image), bool(earlier), told)
+            step_content: str | list[dict] = text
+            if image:
+                _parts = [{"type": "text", "text": text}]
+                for _lbl, _pic in [*earlier, ("The screen now:" if earlier else "", image)]:
+                    if _lbl:
+                        _parts.append({"type": "text", "text": _lbl})
+                    _parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + _pic}})
+                step_content = _parts
+            compacted = self.cache_history.maybe_compact(system, step_content, eff_budget)
+            if compacted:
+                self.show(f"  {compacted.note}")
+                self._write(compacted=compacted.note, before_tok=compacted.before_tokens, after_tok=compacted.after_tokens)
+                # Rebuild current observation with full screen right after compaction
+                text = self._prompt(self.task, scene, note + (f"\n{told}" if told else ""), bool(image), False, told)
+                step_content = [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + image}}] if image else text
             self.out.calls += 1
             want_image, note, told, before = False, "", "", told
             extra, deep, self._puzzle = {"deep": True} if deep or self._puzzle else {}, False, False
@@ -1688,7 +1708,8 @@ class Agent:
             started = False   # a click by sight may have started a song, and only a rhythm line may follow without a look
             blind = 0         # lines in a row that an app without controls has not answered
             wrote: list[str] = []
-            stream = self.model.stream(system, text, image, earlier=earlier, think=think, **extra)
+            stream = self.model.stream(system, text, image, earlier=earlier, think=think,
+                                       history=self.cache_history.messages, session_id=self.cache_history.session_id, **extra)
             if self._early or getattr(self.exact, "known", None):
                 stream = self._unless_reworded(stream)
             pending = None
@@ -2028,6 +2049,9 @@ class Agent:
                 told = before if not acted else ""
             except ModelError as e:
                 if not (acted or wrote) and self._too_long(e):
+                    c_res = self.cache_history.maybe_compact(system, step_content, eff_budget, force=True)
+                    if c_res:
+                        self.show(f"  {c_res.note}")
                     note, turns = "This is a shorter version of what you read: the rest did not fit", turns - 1
                     continue
                 if not self.exact:
@@ -2046,12 +2070,16 @@ class Agent:
                     return
                 continue
             t = self.model.timing
+            if wrote:
+                self.cache_history.append_turn(step_content, "\n".join(wrote))
+                self.cache_history.last_done_count = len(self.out.history)
+            if t.tokens_in:
+                self.cache_history.last_tokens_in = int(t.tokens_in)
             self.out.tokens = (self.out.tokens[0] + t.tokens_in, self.out.tokens[1] + t.tokens_out)
             if self.on_usage:
                 try:
                     chat_chars = sum(len(x.task) + len(x.answer) for x in self.chat)
-                    mem_cap = int(CONFIG.get("ZERODIVE_MEMORY", "450000") or 450000)
-                    ctx_max = self.model.most or mem_cap
+                    ctx_max, _, _ = self._active_context_limits()
                     self.on_usage({
                         "turns": len(self.chat) + 1,
                         "steps": self.out.calls,
@@ -2214,11 +2242,17 @@ class Agent:
     # Tokens of what was read and seen that go along with every step. The model's window has to hold the rest too: the chat, the screen, the pictures.
     MEMORY = int(re.sub(r"\D", "", CONFIG.get("ZERODIVE_MEMORY", "")) or 450_000)
 
+    def _active_context_limits(self) -> tuple[int, int, bool]:
+        """Return (display_ctx_max, effective_budget, is_auto) following the active model's context window."""
+        model_ctx = getattr(self.model, "context", 0) if self.model else 0
+        return cache.resolve_memory_limit(model_ctx, CONFIG.get("ZERODIVE_MEMORY", "auto"))
+
     def _forget_pages(self) -> None:
         self._pages: list[tuple[str, str]] = []      # title and text, oldest first
         self._known: dict[str, set[str]] = {}        # the lines kept for each title
         self._seen_last = "", ""
-        self._space = int(re.sub(r"\D", "", CONFIG.get("ZERODIVE_MEMORY", "")) or self.MEMORY)
+        _, eff_budget, _ = self._active_context_limits()
+        self._space = eff_budget
         self._recall, self._dropped = Recall(), False      # all of it, also what the model no longer gets
         self._puzzle, self._puzzled = False, set()   # fields for which no line was found
         self._summary, self._compacting = "", False      # of what no longer fits
@@ -2415,7 +2449,8 @@ class Agent:
             guidance.append(pointed)
         if self.out.actions:
             guidance.append("Check the result of the latest step first. If the requested outcome is visible, finish now. Never repeat a completed step.")
-        screen = describe(scene, brief.MOST, image=bool(image), task=task) if self.brief else describe(scene, image=image)
+        raw_screen = describe(scene, brief.MOST, image=bool(image), task=task) if self.brief else describe(scene, image=image)
+        screen = self.cache_history.dedup_screen(raw_screen, has_image=bool(image))
         observation = []
         if self.live and self.model.vision and scene.window:
             if timing := self.live.timing():
@@ -2449,6 +2484,13 @@ class Agent:
         goal = f"{self.goal} ({self.goal_state})" if self.goal else ""
         if image and self.runner.view and self.runner.view.scale == "px":
             image = self.runner.view.size
+        if self.cache_history.messages:
+            # Append-only delta message: prior turns, task context, and earlier screenshots live untouched in cache_history.
+            new_lines = self.out.history[self.cache_history.last_done_count:]
+            done_delta = "\n".join(new_lines)
+            return prompt_for("", task, done_delta, note, screen, image,
+                              goal if self._pursuing else "", "" if self._pursuing else goal, "\n".join(context), "\n".join(guidance),
+                              "", self._found(task, scene, told))
         lines, left = self.out.history, max(len(self.out.history) - self.MOST_LINES, 0) // 20 * 20      # in blocks, so that the service can keep the rest in its cache
         done = "\n".join(([f"({left} earlier steps are not shown)"] if left else []) + lines[left:])
         chat = remember(self.chat, *(brief.CHAT if self.brief else ())) if self.chat else ""

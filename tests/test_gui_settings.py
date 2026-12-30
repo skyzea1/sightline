@@ -200,7 +200,7 @@ def test_no_undefined_globals_in_core_modules():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "zerodive"
-    for fname in ("models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
+    for fname in ("cache.py", "models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
         src_text = (root / fname).read_text(encoding="utf-8")
         tree = ast.parse(src_text, fname)
         mod = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__", "__spec__"}
@@ -645,3 +645,131 @@ def test_v114_background_multitasking_tab_focus_and_status_clip(monkeypatch):
     # 4. Status pill text clipping never overflows available width
     clipped = app_mod.App._clip_text("Waiting for your input to finish", 120, lambda s: len(s) * 8)
     assert clipped.endswith("\u2026") and len(clipped) * 8 <= 120
+
+
+def test_v115_prompt_caching_context_compaction_and_tray():
+    import json
+    from types import SimpleNamespace
+    from zerodive import app as app_mod, cache
+
+    # 1. Prefix byte-stability & redundant screen suppression across consecutive steps
+    hist = cache.ConversationHistory()
+    system = "Static ZeroDive system prompt. No volatile timestamps or window titles."
+    s1_screen = "Window: Edge\n" + "\n".join(f"#{i} button Item {i}" for i in range(40))
+    assert hist.dedup_screen(s1_screen) == s1_screen
+    hist.append_turn(f"Task: fill form\nScreen now:\n{s1_screen}", 'type #1 "Alice"')
+    prefix_after_t1 = cache.deterministic_json([{"role": "system", "content": system}, *hist.messages])
+
+    # Step 2: identical screen returns short unchanged marker instead of full UIA tree
+    assert hist.dedup_screen(s1_screen) == cache.UNCHANGED_SCREEN_MARKER
+    hist.append_turn("Done so far:\n+ type #1\nScreen now:\n" + cache.UNCHANGED_SCREEN_MARKER, 'type #2 "Bob"')
+
+    # Prefix [system, t1_user, t1_assistant] is byte-for-byte identical on step 2 -> step 3
+    prefix_before_t3 = cache.deterministic_json([{"role": "system", "content": system}, *hist.messages[:2]])
+    assert prefix_after_t1 == prefix_before_t3
+
+    # Deterministic JSON sorting
+    assert cache.deterministic_json({"b": 1, "a": 2}) == cache.deterministic_json({"a": 2, "b": 1})
+
+    # 2. cache_adapter per-protocol wire hints + custom clean default
+    base_body = {
+        "model": "m",
+        "messages": [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "u1"},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": "u2"},
+        ],
+    }
+    # Fireworks: x-session-affinity header, NO cache_control
+    fw_body, fw_hdr = cache.cache_adapter("fireworks", "accounts/fireworks/models/deepseek-v3", "https://api.fireworks.ai/inference/v1", base_body, session_id="abc123")
+    assert fw_hdr == {"x-session-affinity": "zerodive-abc123"}
+    assert "cache_control" not in cache.deterministic_json(fw_body)
+
+    # Anthropic: cache_control on system + penultimate message (messages[-2])
+    an_body, an_hdr = cache.cache_adapter("anthropic", "claude-sonnet-4-5", "https://api.anthropic.com/v1", base_body, session_id="abc123")
+    assert an_hdr == {}
+    assert an_body["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert an_body["messages"][-2]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert isinstance(an_body["messages"][-1]["content"], str)
+
+    # OpenRouter: cache_control ONLY for anthropic/* models
+    or_claude, or_ch = cache.cache_adapter("openrouter", "anthropic/claude-sonnet-4.5", "https://openrouter.ai/api/v1", base_body, session_id="abc123")
+    assert or_ch == {} and or_claude["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    or_ds, or_dh = cache.cache_adapter("openrouter", "deepseek/deepseek-v4.1-flash", "https://openrouter.ai/api/v1", base_body, session_id="abc123")
+    assert or_dh == {} and "cache_control" not in cache.deterministic_json(or_ds)
+
+    # OpenAI: prompt_cache_key
+    oa_body, oa_hdr = cache.cache_adapter("openai", "gpt-5", "https://api.openai.com/v1", base_body, session_id="abc123")
+    assert oa_hdr == {} and oa_body.get("prompt_cache_key") == "zerodive-abc123"
+
+    # DeepSeek, Gemini, Moonshot, Groq, Custom (Ollama/LM Studio/vLLM): clean payload, zero extra headers/fields
+    for prov, url in (
+        ("deepseek", "https://api.deepseek.com"),
+        ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+        ("moonshot", "https://api.moonshot.ai/v1"),
+        ("groq", "https://api.groq.com/openai/v1"),
+        ("ollama", "http://127.0.0.1:11434/v1"),
+        ("lmstudio", "http://127.0.0.1:1234/v1"),
+        ("custom", "https://my-relay.example.com/v1"),
+    ):
+        cb, ch = cache.cache_adapter(prov, "some-model", url, base_body, session_id="abc123")
+        assert ch == {}, f"{prov} added unexpected headers: {ch}"
+        assert cb == base_body, f"{prov} mutated clean body"
+
+    # Multi-provider custom schema supports per-provider cache_mode
+    cfg = {"ZERODIVE_CUSTOM_PROVIDERS": json.dumps([
+        {"name": "Local vLLM", "base_url": "http://localhost:8000/v1", "api_key": "", "cache_mode": "clean"},
+        {"name": "Anthropic Relay", "base_url": "https://relay.example.com/v1", "api_key": "k", "cache_mode": "anthropic"},
+    ])}
+    assert cache.active_custom_cache_mode(cfg, "http://localhost:8000/v1") == "clean"
+    assert cache.active_custom_cache_mode(cfg, "https://relay.example.com/v1") == "anthropic"
+
+    # 3. Universal cache telemetry normalizer (all 6 usage fields + Fireworks header)
+    assert cache.normalize_cached_tokens({"prompt_tokens_details": {"cached_tokens": 12345}}) == 12345
+    assert cache.normalize_cached_tokens({"prompt_cache_hit_tokens": 23456}) == 23456
+    assert cache.normalize_cached_tokens({"cache_read_input_tokens": 34567}) == 34567
+    assert cache.normalize_cached_tokens({"cachedContentTokenCount": 45678}) == 45678
+    assert cache.normalize_cached_tokens({"cached_tokens": 56789}) == 56789
+    assert cache.normalize_cached_tokens({"cachedInputTokens": 67890}) == 67890
+    assert cache.normalize_cached_tokens({}, {"Fireworks-Cached-Prompt-Tokens": "78901"}) == 78901
+
+    # 4. Auto context-window resolution + output headroom
+    assert cache.extract_model_context({"context_length": 262144}) == 262144
+    assert cache.extract_model_context({"max_model_len": 131072}) == 131072
+    assert cache.extract_model_context({"num_ctx": 65536}) == 65536
+    assert cache.resolve_context_window("gemini", "gemini-2.5-flash") == 1_048_576
+    assert cache.resolve_context_window("anthropic", "claude-sonnet-4-5") == 200_000
+    disp, eff, is_auto = cache.resolve_memory_limit(200_000, "auto")
+    assert is_auto is True and disp == 200_000 and eff == 200_000 - 16_384
+    disp_s, eff_s, _ = cache.resolve_memory_limit(32_000, "")
+    assert disp_s == 32_000 and eff_s == 32_000 - 3_200
+
+    # 5. Batch compaction triggers ONLY at >= 80% high-water mark, never mutates history below it
+    chist = cache.ConversationHistory()
+    for i in range(8):
+        chist.append_turn(f"Task: step {i}\nScreen now:\n" + ("x" * 2000), f"click #{i}")
+    snap_before = cache.deterministic_json(chist.messages)
+    # Budget 100,000 -> 80% is 80,000; current ~4,000 tokens -> MUST NOT compact!
+    assert chist.maybe_compact(system, "next", budget=100_000) is None
+    assert cache.deterministic_json(chist.messages) == snap_before
+    # Budget 4,500 -> 80% is 3,600; current > 4,000 tokens -> MUST run ONE batch compaction!
+    res = chist.maybe_compact(system, "next", budget=4_500, keep_turns=4)
+    assert res is not None
+    assert res.after_tokens < res.before_tokens
+    assert res.note.startswith("Compacted history:") and "->" in res.note
+    assert "<compacted_history>" in chist.messages[0]["content"]
+    # Kept 1 compacted pair + 4 recent turns (8 msgs) = 10 messages total
+    assert len(chist.messages) == 10
+    assert chist.messages[-1]["content"] == "click #7"
+
+    # 6. Clicking X minimizes to tray when tray exists, without calling quit()
+    called = {"toggle": 0, "quit": 0}
+    fake_app = SimpleNamespace(
+        tray=object(),
+        bar_hidden=False,
+        toggle_bar=lambda: called.__setitem__("toggle", called["toggle"] + 1),
+        quit=lambda: called.__setitem__("quit", called["quit"] + 1),
+    )
+    app_mod.App.hide_to_tray(fake_app)
+    assert called == {"toggle": 1, "quit": 0}

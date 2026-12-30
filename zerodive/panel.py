@@ -8,7 +8,7 @@ from tkinter import font as tkfont
 from pathlib import Path
 import sys
 
-from . import models, natural, updater, voice
+from . import cache, models, natural, updater, voice
 from .look import BACK, INFO, KEY, NEXT, TICK, font, on_canvas
 from .models import CONFIG, EARS, PC_EARS, PROVIDERS, SPEECH, TITLES, ModelError, Offer, provider_of
 from .system import MAC, PC, desktop
@@ -524,11 +524,13 @@ class Panel:
         head, c, px, y = self._title("Advanced & API settings"), self.body, self.px, 0
         vision_labels = {"auto": "When needed", "always": "Always", "never": "Never"}
         prompt_labels = {"auto": "Auto", "short": "Short", "full": "Full"}
-        mem_labels = {"450000": "450k tokens", "200000": "200k tokens", "100000": "100k tokens"}
+        mem_labels = {"450000": "450k tokens", "200000": "200k tokens", "128000": "128k tokens", "64000": "64k tokens"}
         vis = CONFIG.get("ZERODIVE_VISION", "auto")
         prm = CONFIG.get("ZERODIVE_PROMPT", "auto")
-        mem = CONFIG.get("ZERODIVE_MEMORY", "450000")
-        mem_disp = mem_labels.get(mem, f"{int(mem)//1000}k tokens" if mem.isdigit() and int(mem) >= 1000 else f"{mem} tokens")
+        mem = (CONFIG.get("ZERODIVE_MEMORY") or "auto").strip().lower()
+        m_ctx = getattr(self.app.model, "context", 0) if self.app.model else 0
+        disp_max, _, is_auto = cache.resolve_memory_limit(m_ctx, mem)
+        mem_disp = f"Auto ({cache._fmt_tok(disp_max)})" if is_auto else mem_labels.get(mem, f"{int(mem)//1000}k tokens" if mem.isdigit() and int(mem) >= 1000 else f"{mem} tokens")
         y = self._row(c, y, "adv-vision", "Vision screenshots", lambda: self._cycle_env("ZERODIVE_VISION", ("auto", "always", "never"), "auto"), vision_labels.get(vis, vis),
                       info="Click to cycle: When needed (default, only sends screenshots when controls aren't enough), Always (every step, higher API cost), or Never (text UI controls only).")
         has_custom = bool(models.load_custom_prompt() or models.load_system_override())
@@ -549,6 +551,10 @@ class Panel:
                       info="Click to edit or clear ZERODIVE_BASE_URL for any custom OpenAI-compatible API server (e.g. https://host/v1).")
         y = self._row(c, y, "adv-custom-key", "Custom endpoint API key", self.custom_key, "Saved" if CONFIG.get("ZERODIVE_API_KEY") else "Not set", mark=NEXT,
                       info="Click to set or clear ZERODIVE_API_KEY (Bearer token) used with your custom endpoint URL.")
+        cm_labels = {"clean": "Clean (OpenAI)", "auto": "Auto", "anthropic": "Anthropic", "fireworks": "Fireworks"}
+        cm = cache.active_custom_cache_mode(CONFIG)
+        y = self._row(c, y, "adv-custom-cache", "Custom cache mode", lambda: self._cycle_env("ZERODIVE_CACHE_MODE", ("clean", "auto", "anthropic", "fireworks"), "clean"), cm_labels.get(cm, cm),
+                      info="Cache hint mode for Custom / Other-address endpoints. Default Clean avoids 400 errors on Ollama, LM Studio, vLLM, and LiteLLM.")
         st = self.app.local_model_status()
         tot_mb = (st["stt_disk"] + st["tts_disk"]) / (1024 * 1024)
         in_ram = sum([st["stt_loaded"], st["tts_loaded"]])
@@ -566,12 +572,15 @@ class Panel:
         self._end(head, y, 600)
 
     def custom_memory(self, problem: str = "") -> None:
-        """Choose a preset or enter a custom chat memory token limit."""
+        """Choose Auto (follow model context), a preset, or enter a custom chat memory token limit."""
         self.wants = "ZERODIVE_MEMORY"
         self._begin("custom_memory")
         y = self._title("Chat memory (tokens)")
-        now = CONFIG.get("ZERODIVE_MEMORY", "450000")
-        self.about = words = problem or f"Current: {now} tokens. Enter any number from 8000 to 2000000 and press Enter, or pick a preset below."
+        now = (CONFIG.get("ZERODIVE_MEMORY") or "auto").strip().lower()
+        m_ctx = getattr(self.app.model, "context", 0) if self.app.model else 0
+        disp_max, _, is_auto = cache.resolve_memory_limit(m_ctx, now)
+        cur_desc = f"Auto ({cache._fmt_tok(disp_max)})" if is_auto else f"{now} tokens"
+        self.about = words = problem or f"Current: {cur_desc}. Pick Auto to follow each model's real context window, or enter a manual budget (8000–2000000)."
         self.heading += ". Type a token limit, then press Enter"
         y = self._input(y, "e.g. 128000")
         item = self.body.create_text(self.px(14), self.px(8), anchor="nw", width=self.wide - self.px(28), text=words, font=self.fonts["small"], fill=BAD if problem else FAINT)
@@ -582,9 +591,24 @@ class Panel:
         self.body.create_text(self.wide / 2, y2 + h / 2, text="Save custom value", fill=DARK, font=self.fonts["bold"], tags="save")
         self._press(self.body, "save", self._entered, (plate, usual, bright), "Save custom value")
         y3 = y2 + h + self.px(8)
-        for val, lbl in (("64000", "64k tokens (lightweight)"), ("128000", "128k tokens"), ("200000", "200k tokens"), ("450000", "450k tokens (default)")):
-            y3 = self._row(self.body, y3, f"mem-{val}", lbl, lambda v=val: (models.unset_env("ZERODIVE_MEMORY") if v == "450000" else models.save_env("ZERODIVE_MEMORY", v), self.advanced()),
-                           mark=TICK if now == val else "")
+        def _pick_mem(v: str) -> None:
+            if v == "auto":
+                models.unset_env("ZERODIVE_MEMORY")
+            else:
+                models.save_env("ZERODIVE_MEMORY", v)
+            if hasattr(self.app, "_refresh_ctx_max"):
+                self.app._refresh_ctx_max()
+            self.advanced()
+        presets = (
+            ("auto", f"Auto (Follow model context · {cache._fmt_tok(m_ctx or cache.DEFAULT_CONTEXT)})"),
+            ("64000", "64k tokens (lightweight)"),
+            ("128000", "128k tokens"),
+            ("200000", "200k tokens"),
+            ("450000", "450k tokens"),
+        )
+        for val, lbl in presets:
+            active = is_auto if val == "auto" else (not is_auto and now == val)
+            y3 = self._row(self.body, y3, f"mem-{val}", lbl, lambda v=val: _pick_mem(v), mark=TICK if active else "")
         self._end(y, y3 + self.px(4))
 
 
@@ -1111,6 +1135,8 @@ class Panel:
             if not digits or not (8000 <= int(digits) <= 2_000_000):
                 return self.custom_memory("Enter a number between 8000 and 2000000.")
             models.save_env("ZERODIVE_MEMORY", digits)
+            if hasattr(self.app, "_refresh_ctx_max"):
+                self.app._refresh_ctx_max()
             self.advanced()
         elif self.page == "custom_url":
             if not words.startswith(("http://", "https://")):
@@ -1152,12 +1178,12 @@ class Panel:
             return self._try_ears(spec, offer.title)
         levels = offer.levels if offer.levels is not None else models.levels_of(self.provider, offer.id)
         self._try(spec, models.nearest(old.effort if old else "none", levels),
-                  {"title": offer.title, "levels": levels, "vision": offer.vision, "most": offer.most})
+                  {"title": offer.title, "levels": levels, "vision": offer.vision, "most": offer.most, "context": offer.context})
 
     def effort(self, level: str) -> None:
         m = self.app.model
         if m and not self.trying and (level != models.nearest(m.effort or "none", m.levels or []) or m.refused):
-            self._try(m.spec, level, {"title": m.title, "levels": m.levels, "vision": m.vision, "most": m.most})
+            self._try(m.spec, level, {"title": m.title, "levels": m.levels, "vision": m.vision, "most": m.most, "context": m.context})
 
     def _try(self, spec: str, effort: str, known: dict) -> None:
         if self.trying:
