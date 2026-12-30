@@ -161,15 +161,23 @@ pub fn start(root: PathBuf) -> Bridge {
                         Work::Listen => {
                             let spec = profile(&root)?["ears"]["model"]
                                 .as_str()
-                                .or_else(||s.get("SIGHTLINE_STT")).unwrap_or("pc:moonshine-tiny")
+                                .or_else(|| s.get("SIGHTLINE_STT"))
+                                .unwrap_or("pc:moonshine-tiny")
                                 .to_owned();
                             let (p, model) = spec
                                 .split_once(':')
                                 .context("choose a transcription model")?;
                             let mut vad = sightline_voice::Vad::load(&root)?;
                             ui.status("Listening · Shift+Esc");
-                            let timeout=profile(&root)?["mic_minutes"].as_u64().unwrap_or(1).clamp(1,30);
-let samples = sightline_voice::record(&mut vad, Duration::from_secs(timeout*60), || ui.stopped())?;
+                            let timeout = profile(&root)?["mic_minutes"]
+                                .as_u64()
+                                .unwrap_or(1)
+                                .clamp(1, 30);
+                            let samples = sightline_voice::record(
+                                &mut vad,
+                                Duration::from_secs(timeout * 60),
+                                || ui.stopped(),
+                            )?;
                             anyhow::ensure!(!ui.stopped(), "stopped");
                             let text = if p == "pc" {
                                 models.transcribe(&root, &samples)?

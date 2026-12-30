@@ -86,7 +86,7 @@ impl Mode {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
                 mi: MOUSEINPUT {
-                    dwFlags:flags,
+                    dwFlags: flags,
                     ..Default::default()
                 },
             },

@@ -229,7 +229,8 @@ impl App {
     }
     fn ask(&mut self, text: &str, p: Pending) {
         self.pending = Some(p);
-        self.card.set_confirmation(self.settings.redact(text).into());
+        self.card
+            .set_confirmation(self.settings.redact(text).into());
         self.menu("Chat");
     }
     fn respond(&mut self, allow: bool) -> Result<()> {
@@ -394,7 +395,9 @@ impl App {
             }
             Update::Voice(s) => {
                 self.busy("");
-                if !self.bridge.stop.load(Ordering::Acquire){self.submit(s)?;}
+                if !self.bridge.stop.load(Ordering::Acquire) {
+                    self.submit(s)?;
+                }
             }
             Update::Error(s) => {
                 self.busy("");

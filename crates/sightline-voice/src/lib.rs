@@ -20,7 +20,7 @@ fn host() -> Result<cpal::Host> {
     Ok(cpal::host_from_id(cpal::HostId::Wasapi)?)
 }
 
-pub fn record(vad: &mut Vad, timeout:Duration, stopped: impl Fn() -> bool) -> Result<Vec<f32>> {
+pub fn record(vad: &mut Vad, timeout: Duration, stopped: impl Fn() -> bool) -> Result<Vec<f32>> {
     let device = host()?.default_input_device().context("no microphone")?;
     let supported = device.default_input_config()?;
     let config = supported.config();
