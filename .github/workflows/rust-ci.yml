@@ -40,6 +40,14 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Smoke test native assets and CLI
+        run: |
+          cargo build --bin sightline
+          if ($LASTEXITCODE) { throw "Could not build Sightline" }
+          $out = Join-Path $env:RUNNER_TEMP self-test.txt
+          $proc = Start-Process .\target\debug\sightline.exe -ArgumentList "--self-test", $out -Wait -PassThru
+          if ($proc.ExitCode -or !(Test-Path $out)) { throw "Self-test failed" }
+          Get-Content $out
       - uses: actions/cache/save@v5
         if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' }}
         with:

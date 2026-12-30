@@ -1,0 +1,177 @@
+use super::*;
+use sightline_net::PROVIDERS;
+const HELP:&[&str]=&[
+"Vision screenshots:\nWhen needed: Only sends screenshots when Sightline cannot read a button or page (saves cost).\nAlways: Sends a screenshot on every step (higher accuracy, uses more tokens).\nNever: Reads screen text and buttons only, without sending screenshots.",
+"Instruction prompt:\nAuto: Picks short or full instructions based on your model's size.\nShort / Full: Force compact or detailed instructions for every model.\nCustom rules: View the built-in prompt or add your own personal instructions.",
+"Chat memory:\nAuto: Automatically matches your chosen model's full context limit.\nPresets / Custom: Set a manual token limit (e.g. 64k, 128k, 200k) to control API cost.\nCompaction: Summarizes older turns automatically once memory reaches 88% full.",
+"Free fallback models:\nOn: If a free OpenRouter model is busy, automatically switches to free Google Gemma backups.\nOff: Only uses the exact model you selected.",
+"Adaptive vision FPS:\nOn: Sends live screen updates up to 3 times per second during fast tasks (uses more tokens).\nOff: Only checks the screen between steps (recommended for everyday use).",
+"Idle screen sampling:\nOn: Watches the active window locally while idle so visual reactions start faster.\nOff: Saves CPU and RAM when you are not running a task (recommended).\nPrivacy: Idle frames stay in memory only and are never uploaded.",
+"Custom endpoint URL:\nPurpose: Connect Sightline to any custom OpenAI-compatible server (e.g. https://host/v1).\nUsage: Click to set, edit, or clear your custom server address.",
+"Custom endpoint API key:\nPurpose: Key used to sign in to your custom server URL.\nSecurity: Stored encrypted on your PC, never in plain text.",
+"Custom cache mode:\nClean: Standard request with no extra headers (safest for Ollama, LM Studio, vLLM, and relays).\nAuto: Detects the provider automatically from the URL.\nAnthropic / Fireworks: Sends vendor-specific prompt caching hints for compatible relays.",
+"Local AI models:\nOverview: View memory and disk usage for offline speech-to-text and voice models.\nUnload: Free RAM right away without deleting downloaded files.\nDelete: Remove local model files from disk completely.",
+"Mouse cursor:\nDual cursor (Strict): Works 100% in the background with your 2nd virtual cursor and never steals your real mouse or focus.\nKeep mine: Tries background UIA and PostMessage first, and only snaps your mouse back as a last resort when idle.\nSnap-back only: Always clicks visually, then returns your mouse right away.\nNormal: Visibly moves your mouse cursor across the screen to click.",
+"Virtual ghost cursor:\nOn: Glides a Mirage ghost pointer and ripple across targets where Sightline clicks or types without touching your mouse.\nOff: Runs silently in the background with no cursor animation.",
+"Ghost cursor name tag:\nOn: Shows a small 'Sightline' badge next to the virtual ghost cursor so you can tell it apart from your real mouse.\nOff: Shows only the gliding Mirage ghost cursor without a text label.",
+"Glow controlled window:\nOn: Frames the app Sightline is currently controlling with a subtle pulsing cyan-to-violet glow border (click-through and invisible to screenshots).\nOff: Hides the active window border glow.",
+"Session stats bar:\nOn: Shows turns, speed (tok/s), token usage, cache hit %, and context used at the bottom of the card.\nOff: Hides the bottom stats bar for a cleaner look.",
+"Sightline data folder:\nSettings: Stores your preferences, window layout, and encrypted API key vault.\nHistory & Models: Stores saved chats, logs, and optional offline speech/voice models.",
+"Prompt editor:\nBuilt-in: Read the default instructions Sightline follows.\nCustom rules: Add extra rules that always apply to your tasks.\nOverride: Replace the full system prompt if you want complete control.",
+"Moonshine Tiny (Offline Speech-to-Text):\nSize: About 28 MB on disk; runs 100% on your PC with no API key.\nMemory: Automatically unloads from RAM when you switch Transcription to a cloud API.",
+"Kokoro (Offline Neural Voices):\nSize: About 110 MB on disk; natural voices running 100% on your PC.\nMemory: Automatically unloads from RAM when you switch Voice to Built-in or a cloud voice."
+];
+const SYSTEM_KEYS:&str="Use PC system keys:\nOn: Use keys from your Windows account when the vault has no key.\nOff: Only use the encrypted vault.";
+pub const SPEECH:&[&str]=&["pc:moonshine-tiny","openai:whisper-1","groq:whisper-large-v3-turbo","deepgram:nova-3","deepgram:nova-2","deepgram:whisper-large","mistral:voxtral-mini-latest","assemblyai:universal-3-6-pro","speechmatics:enhanced","openrouter:inworld/inworld-stt-1"];
+pub const VOICES:&[&str]=&["system","af_heart","af_bella","af_nicole","bf_emma","am_michael","am_fenrir","am_puck","bm_george","openai:alloy","assemblyai:tara","deepgram:aura-2-thalia-en","speechmatics:sarah","elevenlabs:21m00Tcm4TlvDq8ikWAM","groq:troy"];
+const ADV:&[(&str,&str,&str)]=&[
+    ("Vision screenshots","VISION","auto|always|never"),
+    ("Instruction prompt","PROMPT","auto|compact|full"),
+    ("Chat memory","MEMORY","auto|64000|128000|200000|450000"),
+    ("Free fallback models","BACKUPS","0|1"),
+    ("Adaptive vision FPS","ADAPTIVE_FPS","0|1"),
+    ("Idle screen sampling","IDLE_FPS","0|1"),
+    ("Use PC system keys","USE_SYSTEM_KEYS","0|1"),
+    ("Custom endpoint URL","BASE_URL",""),
+    ("Custom endpoint API key","API_KEY",""),
+    ("Custom cache mode","CACHE_MODE","clean|auto|anthropic|fireworks"),
+    ("Local models (STT & TTS)","LOCAL",""),
+    ("Mouse cursor","CURSOR_MODE","dual|keep|snap|glide"),
+    ("Show virtual cursor in UIA mode","GHOST_CURSOR","1|0"),
+    ("Ghost cursor name tag","GHOST_LABEL","1|0"),
+    ("Glow controlled window","WINDOW_GLOW","1|0"),
+    ("Show session stats","SHOW_STATS","1|0"),
+    ("Open data folder","FOLDER","")
+];
+
+fn on(b:bool)->&'static str{if b{"On"}else{"Off"}}
+fn row(s:&str,value:&str,info:&str)->Row{Row{label:s.into(),detail:value.into(),info:info.into()}}
+pub fn choice(w:&Value)->&str{w["brain"]["model"].as_str().unwrap_or("deepseek")}
+impl App{
+    pub fn menu(&mut self,page:&str){
+        self.dismiss();self.page=page.into();self.card.set_chat(page=="Chat");
+        self.card.set_heading(if page=="Chat"{"Sightline".into()}else{page.into()});
+        self.card.reset_scroll();
+        let window=&self.win;
+        let name=choice(window);
+        let (provider,model)=name.split_once(':').unwrap_or((name,""));
+        let speech=window["ears"]["model"].as_str().unwrap_or(SPEECH[0]);
+        let (stt,stt_model)=speech.split_once(':').unwrap_or((speech,""));
+        let info=|k:&str|if self.settings.get(k).is_some(){"Saved"}else{"Set key"};
+        let rows=match page{
+            "Settings"=>vec![
+                row("Provider",provider,""),row("Model",model,""),row("Transcription",stt,""),row("Model",stt_model,""),
+                row("Voice",window["voice"].as_str().unwrap_or("system"),""),
+                row("Turn the mic off when quiet",&format!("{} min",window["mic_minutes"].as_u64().unwrap_or(1)),""),
+                row("Subtitles when I ask something",on(window["subtitles"].as_bool().unwrap_or(true)),""),
+                row("Screen reader support",on(window["screen_reader"].as_bool().unwrap_or(false)),""),
+                row("Advanced & API settings","›",""),row("Check for updates",sightline_types::VERSION,""),
+                row("Microphone",on(self.bar.get_mic()),""),row("Speak the answers",on(self.bar.get_speaker()),""),
+                row("Show / Hide the chat","",""),row("New chat","",""),row("Chat history","›",""),
+                row("Move back to the top centre","",""),row("Close Sightline","","")
+            ],
+            "Advanced & API settings"=>ADV.iter().enumerate().map(|(i,(label,name,choices))|{
+                let key=format!("SIGHTLINE_{name}");
+                let v=self.settings.get(&key).unwrap_or_else(||choices.split('|').next().unwrap_or_default());
+                let help=if i==6{SYSTEM_KEYS}else{HELP[if i>6{i-1}else{i}]};
+                row(label,match v{"0"=>"Off","1"=>"On","dual"=>"Dual cursor (Strict)","keep"=>"Keep mine","glide"=>"Normal","snap"=>"Snap-back only",_ if *name=="API_KEY"=>info(&key),_ if *name=="BASE_URL"&&!v.is_empty()=>"Saved",_=>v},help)
+            }).collect(),
+            "Provider"=>PROVIDERS.iter().map(|p|row(p.id,if p.key.is_empty(){""}else{info(p.key)},"")).collect(),
+            "Model"=>{
+                let mut rows=vec![row("Enter model name",model,""),row("Thinking effort",window["brain"]["effort"].as_str().unwrap_or("Auto"),""),row("Refresh available models","","")];
+                rows.extend(self.models.iter().map(|m|row(&m.title,&format!("{}k",m.context/1000),"")));rows
+            }
+            "Thinking effort"=>{
+                let list=self.models.iter().find(|m|m.id==model).map(|m|m.efforts.clone()).unwrap_or_else(||sightline_net::providers::levels_of(provider,model));
+                let mut rows=vec![row("Auto","","")];rows.extend(list.iter().map(|v|row(v,"","")));rows
+            }
+            "Transcription"=>SPEECH.iter().map(|s|row(s,"","")).collect(),
+            "Voice"=>VOICES.iter().map(|s|row(s,"","")).collect(),
+            "API keys"=>["OPENAI","ANTHROPIC","FIREWORKS","DEEPSEEK","OPENROUTER","GEMINI","MOONSHOT","GROQ","MISTRAL","ASSEMBLYAI","SPEECHMATICS","DEEPGRAM","ELEVENLABS","SIGHTLINE"].into_iter().map(|p|row(p,info(&format!("{p}_API_KEY")),"")).collect(),
+            "Chat history"=>{
+                self.history=std::fs::read_dir(self.root.join("chats")).into_iter().flatten().flatten().filter_map(|e|Chat::load(&e.path()).ok()).collect();
+                self.history.sort_by(|a,b|b.ts.total_cmp(&a.ts));
+                self.history.iter().map(|c|row(&c.title,&c.updated,"")).collect()
+            }
+            "Local models"=>vec![row("Unload from RAM","",HELP[17]),row("Delete files from disk","",HELP[18]),row("Trim RAM","","")],
+            "Instruction prompt"=>vec![row("Select prompt","›",HELP[1]),row("Edit custom instructions","",HELP[16]),row("Reset custom instructions","","")],
+            "Chat memory"=>["Auto (Follow model context)","64k","128k","200k","450k","Custom"].iter().map(|s|row(s,"","")).collect(),
+            "Mouse cursor"=>["Dual cursor (Strict — never steal)","Keep mine","Snap-back only","Normal"].iter().map(|s|row(s,"","")).collect(),
+            "Microphone timeout"=>[1,2,5,10,30].iter().map(|m|row(&format!("{m} min"),"","")).collect(),
+            _=>vec![]
+        };
+        let mut rows=rows;
+        if page=="Advanced & API settings"{rows.push(row("API keys","›",""));}
+        self.rows=rows;
+        self.card.set_rows(std::rc::Rc::new(slint::VecModel::from(self.rows.clone())).into());
+        self.card.set_stats(self.settings.get("SIGHTLINE_SHOW_STATS")!=Some("0"));
+        self.card.set_tall(if page=="Chat"{410.}else{(88.+self.rows.len() as f32*32.).clamp(212.,560.)});
+        self.show_card();
+    }
+
+    pub fn choose(&mut self,i:usize)->Result<()>{
+        if self.rows.len()<=i{return Ok(())}
+        let title=self.rows[i].label.to_string();
+        let current=choice(&self.win).split(':').next().unwrap_or("deepseek").to_owned();
+        match self.page.as_str(){
+            "Settings"=>match i{
+                0=>self.menu("Provider"),1=>self.menu("Model"),2|3=>self.menu("Transcription"),4=>self.menu("Voice"),5=>self.menu("Microphone timeout"),
+                6|7=>{let k=if i==6{"subtitles"}else{"screen_reader"};self.win[k]=json!(!self.win[k].as_bool().unwrap_or(i==6));self.persist()?;self.menu("Settings");}
+                8=>self.menu("Advanced & API settings"),9=>self.send(Work::Check),10=>self.action("mic")?,11=>self.action("speaker")?,
+                12=>self.action("chat")?,13=>self.action("new")?,14=>self.menu("Chat history"),15=>self.home(),16=>self.action("exit")?,_=>{}
+            }
+            "Provider"=>{
+                let p=&PROVIDERS[i];self.models.clear();
+                self.win["brain"]=json!({"model":format!("{}:{}",p.id,p.model)});
+                self.changed()?;
+                if !p.key.is_empty()&&self.settings.get(p.key).is_none()&&!matches!(p.id,"custom"){self.edit(p.key);}
+                else{self.menu("Model");}
+            }
+            "Model"=>match i{
+                0=>self.edit("model"),1=>self.menu("Thinking effort"),2=>self.send(Work::Discover),
+                _=>{let m=&self.models[i-3];self.win["brain"]=json!({"model":format!("{current}:{}",m.id),"context_length":m.context});self.changed()?;self.menu("Settings");}
+            }
+            "Thinking effort"=>{self.win["brain"]["effort"]=if i==0{Value::Null}else{json!(title)};self.changed()?;self.menu("Settings");}
+            "Transcription"|"Voice"=>{
+                if self.page=="Transcription"{self.win["ears"]=json!({"model":title});}else{self.win["voice"]=json!(title);}
+                self.persist()?;
+                let key=title.split_once(':').filter(|(p,_)|*p!="pc").map(|(p,_)|format!("{}_API_KEY",p.to_uppercase()));
+                if let Some(k)=key&&self.settings.get(&k).is_none(){self.edit(&k)}else{self.menu("Settings")}
+            }
+            "API keys"=>self.edit(&format!("{title}_API_KEY")),
+            "Microphone timeout"=>{self.win["mic_minutes"]=json!([1,2,5,10,30][i]);self.persist()?;self.menu("Settings");}
+            "Chat history"=>{self.chat=self.history[i].clone();self.reset();self.menu("Chat");}
+            "Local models"=>match i{1=>self.ask("Delete downloaded Moonshine and Kokoro files?",Pending::Delete),_=>self.send(Work::Unload)},
+            "Mouse cursor"=>{self.set("SIGHTLINE_CURSOR_MODE",["dual","keep","snap","glide"][i])?;self.menu("Advanced & API settings");}
+            "Instruction prompt"=>match i{
+                0=>self.cycle(1)?,1=>self.edit("instructions"),
+                _=>self.ask("Reset your custom instructions?",Pending::Reset),
+            }
+            "Chat memory"=>if i==5{self.edit("SIGHTLINE_MEMORY")}else{
+                self.set("SIGHTLINE_MEMORY",["auto","64000","128000","200000","450000"][i])?;self.menu("Advanced & API settings");
+            }
+            "Advanced & API settings"=>match i{
+                1=>self.menu("Instruction prompt"),2=>self.menu("Chat memory"),7=>self.edit("SIGHTLINE_BASE_URL"),8=>self.edit("SIGHTLINE_API_KEY"),10=>self.menu("Local models"),11=>self.menu("Mouse cursor"),
+                16=>{std::process::Command::new("explorer.exe").arg(&self.root).spawn()?;}
+                17=>self.menu("API keys"),
+                _=>self.cycle(i)?,
+            }
+            _=>{}
+        }
+        Ok(())
+    }
+    fn cycle(&mut self,i:usize)->Result<()>{
+        let (_,k,choices)=ADV[i];let key=format!("SIGHTLINE_{k}");
+        let values:Vec<_>=choices.split('|').collect();
+        let pos=values.iter().position(|&x|Some(x)==self.settings.get(&key)).unwrap_or_default();
+        self.set(&key,values[(pos+1)%values.len()])?;
+        self.menu("Advanced & API settings");Ok(())
+    }
+}
+#[test]
+fn structured_help(){
+    for s in HELP.iter().chain([&SYSTEM_KEYS]){
+        let mut lines=s.lines();assert!(lines.next().unwrap().ends_with(':'));
+        assert!(lines.all(|line|line.contains(": ")),"{s}");
+    }
+}

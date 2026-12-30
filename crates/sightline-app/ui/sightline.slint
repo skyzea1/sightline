@@ -146,7 +146,6 @@ export component Card inherits Window {
             height: footer.y - 44px - (root.confirmation != "" ? 130px : 0px) - (root.progress >= 0 ? 14px : 0px);
             viewport-width: self.width;
             viewport-height: root.chat ? max(self.height, log.preferred-height + 14px) : max(self.height,root.rows.length * 32px);
-            clip: true;
             log := TextInput {
                 x: 7px; y: 4px; width: view.width - 18px; height: self.preferred-height;
                 visible: root.chat; read-only: true; text: root.transcript;
