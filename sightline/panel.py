@@ -606,7 +606,7 @@ class Panel:
                       info="Virtual ghost cursor:\nOn: Glides a Mirage ghost pointer and ripple across targets where Sightline clicks or types without touching your mouse.\nOff: Runs silently in the background with no cursor animation.")
         ghost_lbl_on = CONFIG.get("SIGHTLINE_GHOST_LABEL", "1") != "0"
         y = self._row(c, y, "adv-ghost-label", "Ghost cursor name tag", lambda: (models.save_env("SIGHTLINE_GHOST_LABEL", "0" if ghost_lbl_on else "1"), self.advanced()), "On" if ghost_lbl_on else "Off",
-                      info="Ghost cursor name tag:\nOn: Shows a small \"Sightline\" badge next to the virtual ghost cursor so you can tell it apart from your real mouse.\nOff: Shows only the gliding Mirage ghost cursor without a text label.")
+                      info="Ghost cursor name tag:\nOn: Shows a small 'Sightline' badge next to the virtual ghost cursor so you can tell it apart from your real mouse.\nOff: Shows only the gliding Mirage ghost cursor without a text label.")
         y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
                       info="Session stats bar:\nOn: Shows turns, speed (tok/s), token usage, cache hit %, and context used at the bottom of the card.\nOff: Hides the bottom stats bar for a cleaner look.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),
