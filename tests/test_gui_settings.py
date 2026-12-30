@@ -748,13 +748,13 @@ def test_v115_prompt_caching_context_compaction_and_tray():
     # 5. Batch compaction triggers ONLY at >= 80% high-water mark, never mutates history below it
     chist = cache.ConversationHistory()
     for i in range(8):
-        chist.append_turn(f"Task: step {i}\nScreen now:\n" + ("x" * 2000), f"click #{i}")
+        chist.append_turn(f"Task: step {i}\nScreen now:\n" + ("x" * 4800), f"click #{i}")
     snap_before = cache.deterministic_json(chist.messages)
-    # Budget 100,000 -> 80% is 80,000; current ~4,000 tokens -> MUST NOT compact!
-    assert chist.maybe_compact(system, "next", budget=100_000) is None
+    # Budget 13,000 -> 80% is 10,400; current ~9,600 tokens (~74%) -> MUST NOT compact!
+    assert chist.maybe_compact(system, "next", budget=13_000) is None
     assert cache.deterministic_json(chist.messages) == snap_before
-    # Budget 4,500 -> 80% is 3,600; current > 4,000 tokens -> MUST run ONE batch compaction!
-    res = chist.maybe_compact(system, "next", budget=4_500, keep_turns=4)
+    # Budget 10,000 -> 80% is 8,000; current ~9,600 tokens (>= 80%) -> MUST run ONE batch compaction!
+    res = chist.maybe_compact(system, "next", budget=10_000, keep_turns=4)
     assert res is not None
     assert res.after_tokens < res.before_tokens
     assert res.note.startswith("Compacted history:") and "->" in res.note
