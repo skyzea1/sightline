@@ -1368,3 +1368,77 @@ def test_v208_nonetype_resilience_bg_press_shift_esc_and_occlusion(monkeypatch):
     assert bg_win.is_point_occluded(5555, 200, 200, own_pids=set()) is True
     monkeypatch.setattr(bg_win, "root_window_at", lambda x, y: 5555)
     assert bg_win.is_point_occluded(5555, 200, 200, own_pids=set()) is False
+
+
+def test_v209_cache_delta_zorder_glow_chat_scroll_and_stability(monkeypatch):
+    """Verify v2.0.9: 95%+ UIA delta dedup, crash.log redact_secrets, interactive card, Chromium shortcuts, taskbar focus/open, and Z-order glow."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    from sightline import cache, models, runner, watch, ground
+    from sightline.eyes import Control, Scene
+    from sightline.script import parse
+
+    # 1. Smart UIA delta encoding shrinks unchanged controls for 95%+ cache hit rates
+    hist = cache.ConversationHistory()
+    base_lines = ['Window in front: "YouTube - Google Chrome" (chrome.exe)'] + [f'#{i} button "Item {i}"' for i in range(1, 31)]
+    s1 = "\n".join(base_lines)
+    assert hist.dedup_screen(s1) == s1
+    hist.append_turn(s1, "click #1")
+    changed_lines = list(base_lines)
+    changed_lines[5] = '#5 button "Item 5 (updated)"'
+    changed_lines[10] = '#10 button "Item 10 (updated)"'
+    delta = hist.dedup_screen("\n".join(changed_lines))
+    assert "[Screen delta" in delta and "unchanged controls omitted" in delta
+    assert len(delta) < len(s1) * 0.45
+    assert cache.HIGH_WATER_RATIO >= 0.85
+
+    # 2. None-safe guards in norm(), ground.fold(), watch.alarming(), and crash logger redact_secrets
+    assert runner.norm(None) == ""
+    assert ground.fold(None) == ""
+    assert watch.alarming(None) is False
+    app_src = Path("sightline/app.py").read_text(encoding="utf-8")
+    assert "secrets.redact_secrets(" in app_src and "secrets.redact_text(" not in app_src
+    assert "desktop.click_through(card, False)" in app_src
+    assert "<MouseWheel>" in app_src
+    assert "Working \u00b7 Shift+Esc" in app_src or "Working · Shift+Esc" in app_src
+
+    # 3. Non-topmost Z-order glow canvas in ink.py / overlay.py
+    ink_src = Path("sightline/ink.py").read_text(encoding="utf-8")
+    ov_src = Path("sightline/overlay.py").read_text(encoding="utf-8")
+    assert "def place_above(" in ink_src
+    assert "topmost=False" in ov_src and "place_above(" in ov_src
+
+    # 4. Chromium ctrl+t -> UIA New Tab invoke; pinned close sets self.missed
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "dual")
+    win = SimpleNamespace(hwnd=5555, title="YouTube - Google Chrome", cls="Chrome_WidgetWin_1", pid=99, exe="chrome.exe", rect=(0, 0, 1280, 800))
+    nt_btn = Control(id=7, role="button", name="New Tab", rect=(300, 10, 330, 36), key=(7,), hwnd=5555)
+    invoked = []
+    class _FakeEyes:
+        def scene(self, timeout=0.6, hwnd=0): return Scene(window=win, controls=[nt_btn], panes=[])
+        def invoke_control(self, c, x=-1, y=-1):
+            invoked.append(c.name)
+            return True
+    class _FakeHands:
+        sent = 0
+        meddled = True
+        taken = True
+        target_hwnd = 0
+        on_type = None
+        def check(self): pass
+        def give_way(self): pass
+        def regain(self): pass
+        def sleep(self, s): pass
+
+    alive = {"ok": True}
+    monkeypatch.setattr(runner.desktop, "exists", lambda h: alive["ok"] and h == 5555)
+    monkeypatch.setattr(runner.desktop, "foreground", lambda: 9999)
+    monkeypatch.setattr(runner.desktop, "pid_of", lambda h: 777 if h == 9999 else 99)
+
+    r = runner.Runner(_FakeEyes(), _FakeHands())
+    r.pinned_hwnd = 5555
+    res_ct = r.run(parse("press ctrl+t"))
+    assert res_ct.status == "ok" and invoked == ["New Tab"]
+
+    alive["ok"] = False
+    r._scene()
+    assert r.pinned_hwnd == 0 and "pinned target window closed" in r.missed

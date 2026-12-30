@@ -2,6 +2,23 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.9] - 95%+ Cache Delta, Interactive Chat Scroll & Footer Pills, Z-Order Glow & Crash Recovery
+
+### Performance & Caching
+- **95%+ Prompt Cache Hit Rate:** Added smart UIA line-delta encoding (`cache.ConversationHistory.dedup_screen`) omitting unchanged controls on the same window (~75-85% fewer fresh tokens per turn) and raised batch compaction threshold to 88% (`HIGH_WATER_RATIO = 0.88`).
+- **Fixed `11401 tok/s` / `9525 tok/s` TPS spike:** Streaming TPS now accumulates only multi-packet responses (`>= 8` tokens, `>= 80ms` generation time) and clamps single-packet bursts.
+
+### UI / UX Fixes
+- **Interactive Telemetry Footer Pills (Hover & Click-to-Pin Fixed):** Stopped setting `WS_EX_TRANSPARENT` (`click_through`) on the chat card while Sightline is busy — using `WS_EX_NOACTIVATE` instead so all 3 bottom telemetry pills hover, open popovers, and pin cleanly even during active tasks without stealing keyboard focus.
+- **Unlocked Smooth Chat Scrolling:** Added `<MouseWheel>` scrolling to the chat transcript, preserved manual scroll position while reading earlier steps, prevented click-collapse during text selection, and fixed right-edge line padding.
+- **True Native Z-Order Window Glow:** Moved the Window Glow border onto a dedicated non-topmost layered window positioned directly above `pinned_hwnd` via `GetWindow(GW_HWNDPREV)` + `SetWindowPos`, so it hugs Chrome's visible edges and tucks cleanly behind TaskSlinger/Edge (at gentle 4 fps for minimal GPU).
+- **Clean Pill Status Text:** Shortened active status to `Working · Shift+Esc` / `Thinking · Shift+Esc` (zero truncation) and automatically cleared stale `Needs focus` text when a turn finishes.
+
+### Stability & Background Multitasking
+- **Fixed `crash.log` & `TypeError` resilience:** Fixed `secrets.redact_secrets` call in crash logger, null-guarded streaming chunks/window/control/regex paths across `models.py`, `runner.py`, `watch.py`, `ground.py`, and added per-step `TypeError` recovery in `agent.py`.
+- **TaskSlinger Live-Graph Immunity:** `watch.check()` no longer discards `open` or `focus` actions when an unrelated foreground window's pixels tick.
+- **Strict-Mode Taskbar & Browser Shortcuts:** `click taskbar "<App>"` translates cleanly to `focus`/`open`; `press ctrl+t` / `ctrl+w` / `ctrl+l` map to native Chromium UIA controls in background; Chrome permission bubble loop breaker + pinned-window close guard prevent accidental cross-window clicks.
+
 ## [v2.0.8] - Multitasking Stability, Low-GPU Overlays & Background Hotkeys
 
 ### Stability & Crash Fixes

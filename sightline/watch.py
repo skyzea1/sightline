@@ -36,12 +36,12 @@ def asks(scene: Scene) -> bool:
     if any(c.role in _FIELDS for c in scene.controls):
         return False
     buttons = [c.name for c in scene.controls if c.role == "button" and c.name and not _FRAME.match(c.name)]
-    said = " ".join([scene.window.title if scene.window else ""] + [c.name for c in scene.controls if c.role in ("text", "group", "custom")])
+    said = " ".join([(scene.window.title or "") if scene.window else ""] + [(c.name or "") for c in scene.controls if c.role in ("text", "group", "custom")])
     return 0 < len(buttons) <= 5 and (any(_ANSWERS.match(b.replace("&", "").strip()) for b in buttons) or alarming(said))
 
 
 def alarming(words: str) -> bool:
-    return bool(ALERT.search(FINE.sub(" ", words.replace("\u2019", "'"))))
+    return bool(ALERT.search(FINE.sub(" ", (words or "").replace("\u2019", "'"))))
 
 
 class Watch:

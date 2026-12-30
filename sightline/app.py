@@ -223,7 +223,8 @@ class App:
         self.permit_high, self.permit_until, self.permit_heard = 0, 0.0, ""
         self.permit_question = ""
         self.text = tk.Text(self.card, bg=BG, fg=INK, relief="flat", font=font(px(14)), wrap="word", state="disabled",
-                            highlightthickness=0, bd=0, padx=px(8), pady=px(3), spacing3=px(4), cursor="hand2", height=1, takefocus=0)
+                            highlightthickness=0, bd=0, padx=px(10), pady=px(3), spacing3=px(4), cursor="arrow", height=1, takefocus=0)
+        self._chat_user_scrolled = False
         self.text.pack(side="top", fill="both", expand=True)
         self.show_stats = models.CONFIG.get("SIGHTLINE_SHOW_STATS", "1") != "0"
         self.stats = self._fresh_stats()
@@ -252,7 +253,16 @@ class App:
         self.text.tag_configure("step", foreground="#bdbdbd", font=font(px(12)), spacing3=0)
         self.text.tag_configure("text", foreground=INK)
         self.text.tag_configure("bad", foreground="#ffb4b4")
-        self.text.bind("<ButtonRelease-1>", lambda _e: self.toggle_chat())
+        def _scroll_chat(event):
+            step = -3 if (getattr(event, "delta", 0) > 0 or getattr(event, "num", 0) == 4) else 3
+            self.text.yview_scroll(step, "units")
+            top_f, bot_f = self.text.yview()
+            self._chat_user_scrolled = bot_f < 0.985
+            return "break"
+        self.text.bind("<MouseWheel>", _scroll_chat)
+        self.text.bind("<Button-4>", _scroll_chat)
+        self.text.bind("<Button-5>", _scroll_chat)
+        self.text.bind("<ButtonRelease-1>", lambda _e: None if self.text.tag_ranges("sel") else self.toggle_chat())
         self.panel = Panel(self)                   # what a right-click opens
         self._resizing = None
         grip_cursor = "sb_h_double_arrow" if MAC else "size_we"
@@ -973,13 +983,17 @@ class App:
 
     def _fill(self) -> None:
         shown = self._shown()
+        prev_y = self.text.yview()[0] if getattr(self, "_chat_user_scrolled", False) else None
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         for n, (kind, text) in enumerate(shown):
             self.text.insert("end", text + ("\n" if n < len(shown) - 1 else ""), kind)
         self.text.configure(state="disabled")
         self._fit()
-        self.text.see("end" if self.opened or not any(kind == "text" for kind, _ in shown) else "1.0")       # a long answer is read from its start
+        if prev_y is not None and self.opened:
+            self.text.yview_moveto(prev_y)
+        else:
+            self.text.see("end" if self.opened or not any(kind == "text" for kind, _ in shown) else "1.0")       # a long answer is read from its start
 
     def _add(self, kind: str, text: str, show: bool | None = True, aloud: bool = True) -> None:
         """`show`: False only keeps it in the chat and folds the card away; None leaves the card as it is.
@@ -1098,7 +1112,7 @@ class App:
         elif self.busy and self.timer:
             words, colour = self.timer, BLUE
         elif self.busy:
-            words, colour = 'Thinking\u2026 Shift+Esc to stop' if self.pondering else 'Working\u2026 Shift+Esc to stop', BLUE
+            words, colour = 'Thinking \u00b7 Shift+Esc' if self.pondering else 'Working \u00b7 Shift+Esc', BLUE
         elif self.want_voice and not self.ear:
             words, colour = "Starting voice\u2026", DIM
         else:
@@ -1635,6 +1649,7 @@ class App:
     def _fresh_stats(self) -> dict:
         return {
             "turns": 0, "steps": 0, "llm_ms": 0.0, "ttft_sum": 0.0, "ttft_n": 0,
+            "gen_ms": 0.0, "gen_tok": 0,
             "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0,
             "last_in": 0, "sys_tok": 0, "screen_tok": 0, "chat_tok": 0, "ctx_max": self._active_ctx_max(),
         }
@@ -1651,13 +1666,18 @@ class App:
         s = self.stats
         s["turns"] = max(s["turns"], int(d.get("turns", 0)))
         s["steps"] += 1
-        s["llm_ms"] += float(d.get("total_ms", 0.0))
-        if d.get("first_ms", 0.0) > 0:
-            s["ttft_sum"] += float(d["first_ms"])
+        tot_ms = float(d.get("total_ms", 0.0))
+        fst_ms = float(d.get("first_ms", 0.0))
+        s["llm_ms"] += tot_ms
+        if fst_ms > 0:
+            s["ttft_sum"] += fst_ms
             s["ttft_n"] += 1
         tin = int(d.get("tokens_in", 0))
         tc = int(d.get("tokens_cached", 0))
         tout = int(d.get("tokens_out", 0))
+        if tout >= 8 and fst_ms > 0 and (tot_ms - fst_ms) >= 80.0:
+            s["gen_ms"] = s.get("gen_ms", 0.0) + (tot_ms - fst_ms)
+            s["gen_tok"] = s.get("gen_tok", 0) + tout
         s["tokens_in"] += tin
         s["tokens_cached"] += tc
         s["tokens_out"] += tout
@@ -1760,8 +1780,10 @@ class App:
         c.create_line(px(4), 0, w - px(4), 0, fill="#676767")
 
         s = self.stats
-        gen_ms = (s["llm_ms"] - s["ttft_sum"]) if s["llm_ms"] > s["ttft_sum"] + 50 else s["llm_ms"]
-        tps = (s["tokens_out"] / (gen_ms / 1000.0)) if gen_ms > 50 and s["tokens_out"] > 0 else 0.0
+        if s.get("gen_ms", 0.0) >= 80.0 and s.get("gen_tok", 0) > 0:
+            tps = min(2500.0, s["gen_tok"] / (s["gen_ms"] / 1000.0))
+        else:
+            tps = (s["tokens_out"] / (s["llm_ms"] / 1000.0)) if s["llm_ms"] > 50 and s["tokens_out"] > 0 else 0.0
         total_tok = s["tokens_in"] + s["tokens_out"]
         cache_pct = round(100 * s["tokens_cached"] / s["tokens_in"]) if s["tokens_in"] > 0 else 0
         ctx_pct = min(100, round(100 * s["last_in"] / s["ctx_max"])) if s["ctx_max"] > 0 else 0
@@ -1996,8 +2018,10 @@ class App:
         if kind == "perf":
             llm_s = s["llm_ms"] / 1000.0
             avg_ttft = (s["ttft_sum"] / s["ttft_n"] / 1000.0) if s["ttft_n"] else 0.0
-            gen_s = max(0.05, (s["llm_ms"] - s["ttft_sum"]) / 1000.0) if s["llm_ms"] > s["ttft_sum"] + 50 else llm_s
-            tps = (s["tokens_out"] / gen_s) if gen_s > 0.05 and s["tokens_out"] > 0 else 0.0
+            if s.get("gen_ms", 0.0) >= 80.0 and s.get("gen_tok", 0) > 0:
+                tps = min(2500.0, s["gen_tok"] / (s["gen_ms"] / 1000.0))
+            else:
+                tps = (s["tokens_out"] / llm_s) if llm_s > 0.05 and s["tokens_out"] > 0 else 0.0
             rows_data = [
                 ("LLM time", f"{llm_s:.1f}s", ""),
                 ("Avg time to first token (TTFT)", f"{avg_ttft:.1f}s" if s["ttft_n"] else "--", ""),
@@ -2249,12 +2273,12 @@ class App:
 
     # --- the agent's thread -----------------------------------------------------------------
     def _reachable(self) -> None:
-        """While Sightline works, the card lets clicks through, unless it asks something or shows the settings.
-        The bar's buttons still work, without taking the keyboard."""
+        """Keep the card interactive (for chat scrolling & telemetry footer pill hover/pin) even while busy,
+        using WS_EX_NOACTIVATE instead of click-through so hovering/clicking never steals keyboard focus."""
         yes = bool(not self.busy or self.waiting or self.panel.shown or self.typing)
         bar, card, closer = self.parts
-        desktop.click_through(card, not yes)
-        for part in (bar, closer):
+        desktop.click_through(card, False)
+        for part in (bar, card, closer):
             desktop.never_active(part, not yes)
 
     def _pause(self, paused: bool) -> None:
@@ -2423,7 +2447,7 @@ class App:
             try:
                 log_dir = ROOT / "logs"
                 log_dir.mkdir(parents=True, exist_ok=True)
-                tb = secrets.redact_text(traceback.format_exc(), [v for k, v in models.CONFIG.items() if secrets.is_secret_key(k) and v])
+                tb = secrets.redact_secrets(traceback.format_exc(), [v for k, v in models.CONFIG.items() if secrets.is_secret_key(k) and v])
                 with (log_dir / "crash.log").open("a", encoding="utf-8") as cf:
                     cf.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n{tb}")
             except Exception:
@@ -2433,7 +2457,7 @@ class App:
         marks = [m.rect for m in self.agent.runner.marks if m.rect]
 
         def end():
-            self.busy, self.timer = False, ""
+            self.busy, self.timer, self.needs_focus_msg = False, "", ""
             self.root.after(100, self._save_current_chat)
             self._reachable()
             replaced = out.answer in (NEW_WORDS, NEW_CHAT_ASKED, NO_REQUEST, NOT_MEANT)

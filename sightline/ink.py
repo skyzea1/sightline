@@ -149,17 +149,20 @@ class Shapes:
 class Canvas(Shapes):
     """A transparent picture the size of the screen, shown through a window that lets every click through."""
 
-    def __init__(self, x: int, y: int, width: int, height: int):
+    def __init__(self, x: int, y: int, width: int, height: int, topmost: bool = True):
         self.x, self.y, self.w, self.h = x, y, width, height
+        self.topmost = topmost
         self.g = ctypes.WinDLL("gdiplus")
         user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
         self.user = user
-        for f in (user.CreateWindowExW, user.GetDC, gdi.CreateCompatibleDC, gdi.CreateDIBSection, gdi.SelectObject):
+        for f in (user.CreateWindowExW, user.GetDC, user.GetWindow, gdi.CreateCompatibleDC, gdi.CreateDIBSection, gdi.SelectObject):
             f.restype = c_void_p
+        user.GetWindow.argtypes = [c_void_p, c_uint]
         token = ctypes.c_size_t()
         self.g.GdiplusStartup(byref(token), byref(_Start(1, None, 0, 0)), None)
-        # layered, click-through, no taskbar button, never takes the focus, on top
-        self.hwnd = user.CreateWindowExW(0x80000 | 0x20 | 0x80 | 0x08000000 | 0x8, "Static", "Sightline ink", 0x80000000,
+        # layered, click-through, no taskbar button, never takes the focus (optionally topmost)
+        ex_style = 0x80000 | 0x20 | 0x80 | 0x08000000 | (0x8 if topmost else 0)
+        self.hwnd = user.CreateWindowExW(ex_style, "Static", "Sightline ink", 0x80000000,
                                          x, y, width, height, None, None, None, None)
         gdi.CreateCompatibleDC.argtypes = [c_void_p]
         gdi.SelectObject.argtypes = [c_void_p, c_void_p]
@@ -193,8 +196,18 @@ class Canvas(Shapes):
 
     def visible(self, yes: bool) -> None:
         self.user.ShowWindow(self.hwnd, 4 if yes else 0)     # 4: without taking the focus
-        if yes:
+        if yes and self.topmost:
             self.user.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x13)
+
+    def place_above(self, target_hwnd: int) -> None:
+        """Position a non-topmost overlay right above target_hwnd in native Z-order (tucks behind foreground apps!)."""
+        if not target_hwnd:
+            return
+        prev = self.user.GetWindow(c_void_p(int(target_hwnd)), 3)  # GW_HWNDPREV
+        if prev == self.hwnd:
+            return
+        insert_after = prev if prev else c_void_p(0)  # HWND_TOP if target is already top normal window
+        self.user.SetWindowPos(self.hwnd, insert_after, 0, 0, 0, 0, 0x13)  # SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
 
     def pump(self) -> None:
         msg = w.MSG()

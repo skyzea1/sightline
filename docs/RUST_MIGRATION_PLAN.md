@@ -130,7 +130,7 @@ Run a single full-virtual-screen transparent layered window (`WS_EX_LAYERED | WS
 
 Render these exact visual layers (strict parity with `docs/UI_GUIDELINES.md` §4–5):
 1. **Controlled Window Glow Border (`SIGHTLINE_WINDOW_GLOW`, default `On`) & Z-Order Occlusion:**
-   - Check `WindowFromPoint` / `GetAncestor(GA_ROOT)` against `pinned_hwnd` so neither the Ghost Cursor nor the Window Glow ever renders on top of another foreground app covering the target window; throttle idle glow redraws to keep `dwm.exe` GPU < 3%.
+   - Render Window Glow on a dedicated non-topmost overlay positioned right above `pinned_hwnd` in native Z-order (`GetWindow(GW_HWNDPREV)` + `SetWindowPos(..., SWP_NOACTIVATE)`) so it naturally tucks behind foreground apps (like TaskSlinger) while framing visible edges; check `WindowFromPoint` for Ghost Cursor occlusion; keep glow cadence <= 4 fps so `dwm.exe` GPU stays < 3%.
    - Tracks `DwmGetWindowAttribute(pinned_hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)` every frame; hides automatically if minimized/closed/hidden or when `ghost_done()` fires.
    - Smooth breathing sine pulse (`0.55 + 0.45 * sin(t * 2.8)`) blending **cyan (`#38BDF8`) ↔ violet (`#A78BFA`)** via 3 concentric rounded strokes (`radius = 10dp`: outer soft 6dp halo, mid 3dp glow, inner crisp 1.4dp highlight).
 2. **Single Stylized Mirage Virtual Ghost Cursor (`SIGHTLINE_GHOST_CURSOR`, default `On`):**
@@ -170,7 +170,7 @@ Render these exact visual layers (strict parity with `docs/UI_GUIDELINES.md` §4
 - **Universal Prompt-Caching Core (90–95%+ Hit Rate):**
   1. **Strictly append-only history:** System prompt and all prior turns remain byte-for-byte identical across steps; zero timestamps/counters/active-window titles inside the system prompt (volatile state goes ONLY in the latest user message).
   2. **Deterministic JSON serialization:** Use `BTreeMap` for object keys so identical payloads always serialize identically.
-  3. **Screen deduplication:** When `Screen & controls` has not changed and no new image is attached, emit `[Screen & controls unchanged from previous step — refer to the last observation above]` instead of resending bulky UIA trees.
+  3. **Screen deduplication & UIA Delta Encoding (95%+ cache hit target):** When `Screen & controls` has not changed or >=70% of control lines match the previous step on the same window, emit a compact delta (`[Screen delta — N unchanged controls omitted]`) and keep `HIGH_WATER_RATIO = 0.88` and no new image is attached, emit `[Screen & controls unchanged from previous step — refer to the last observation above]` instead of resending bulky UIA trees.
   4. **Centralized `cache_adapter` at HTTP boundary:**
      - **Fireworks:** HTTP header `x-session-affinity: sightline-<session_uuid>` (rotated ONLY on New Chat / reset). Never inject `cache_control`.
      - **Anthropic:** `cache_control: {"type": "ephemeral"}` on system block + penultimate message (`msgs[-2]`).

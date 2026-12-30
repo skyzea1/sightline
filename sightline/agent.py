@@ -1862,7 +1862,7 @@ class Agent:
                             break                 # discard the rest of this plan too
                     if started:                  # the picture has changed, but that was the click
                         note, settle, want_image = "", False, False
-                    elif action.verb in ACTING or action.verb == "done" and self.out.actions:
+                    elif (action.verb in ACTING and action.verb not in ("open", "focus")) or (action.verb == "done" and self.out.actions):
                         up = self.runner.watch.check(action, not self._pursuing)
                         if up:
                             settle, want_image = True, hides(scene)      # the next list has the new window; a painted one needs a picture
@@ -1967,6 +1967,17 @@ class Agent:
                     acted = True
                     try:
                         result = self._do(action)
+                    except TypeError as te:
+                        import traceback as _tb
+                        try:
+                            _ld = ROOT / "logs"
+                            _ld.mkdir(parents=True, exist_ok=True)
+                            _sec = [v for k, v in CONFIG.items() if secrets.is_secret_key(k) and v]
+                            with (_ld / "crash.log").open("a", encoding="utf-8") as _cf:
+                                _cf.write(f"\n--- step-recovered {time.strftime('%Y-%m-%d %H:%M:%S')} ({action.raw}) ---\n" + secrets.redact_secrets(_tb.format_exc(), _sec))
+                        except Exception:
+                            pass
+                        result = Result("fail", f"transient UIA read glitch ({type(te).__name__}); retrying on fresh screen", look=True)
                     except Denied as e:
                         if not e.words:
                             raise

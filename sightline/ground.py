@@ -28,7 +28,7 @@ _COMMON = {"the", "and", "for", "with", "from", "this", "that", "into", "onto", 
 
 def fold(text: str) -> str:
     """Only the letters and digits: "Six-shot" is "sixshot"."""
-    return "".join(ch for ch in text.casefold() if ch.isalnum())
+    return "".join(ch for ch in (text or "").casefold() if ch.isalnum())
 
 
 def alike(a: str, b: str) -> float:

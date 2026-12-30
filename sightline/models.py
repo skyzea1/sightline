@@ -865,14 +865,21 @@ class Model:
                             complete = True
                             break
                         chunk = json.loads(data)
+                        if not isinstance(chunk, dict):
+                            continue
                         if chunk.get("error"):
                             raise ModelError(f"{self.provider}: {str(chunk['error'])[:300]}")
-                        if use := chunk.get("usage"):
+                        use = chunk.get("usage")
+                        if isinstance(use, dict):
                             t.tokens_in = use.get("prompt_tokens") or use.get("input_tokens") or t.tokens_in
                             t.tokens_out = use.get("completion_tokens") or use.get("output_tokens") or t.tokens_out
                             t.tokens_cached = cache.normalize_cached_tokens(use, r.headers) or t.tokens_cached
                         for choice in chunk.get("choices") or []:
+                            if not isinstance(choice, dict):
+                                continue
                             delta = choice.get("delta") or {}
+                            if not isinstance(delta, dict):
+                                continue
                             piece = delta.get("content")
                             ended = str(choice.get("finish_reason") or ended).lower()
                             if ended == "max_tokens":

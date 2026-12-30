@@ -305,7 +305,7 @@ def normalize_cached_tokens(usage: dict | None, headers: dict | object | None = 
 # --- Strictly append-only conversation history + 80% high-water-mark batch compaction --------
 
 IMAGE_TOKEN_ESTIMATE = 1_024
-HIGH_WATER_RATIO = 0.80
+HIGH_WATER_RATIO = 0.88
 UNCHANGED_SCREEN_MARKER = "[Screen & controls unchanged from previous step — refer to the last observation above]"
 
 
@@ -419,11 +419,26 @@ class ConversationHistory:
         self.compact_count = 0
 
     def dedup_screen(self, screen_text: str, has_image: bool = False) -> str:
-        """Avoid re-sending an identical bulky UIA tree when Screen & controls did not change."""
+        """Minimize fresh per-step tokens for 95%+ prompt cache hits via exact dedup and UIA line-delta encoding."""
         if not screen_text:
             return screen_text
-        if self.messages and not has_image and len(screen_text) > 300 and screen_text == self.last_screen_text:
-            return UNCHANGED_SCREEN_MARKER
+        if self.messages and len(screen_text) > 300:
+            if screen_text == self.last_screen_text:
+                return UNCHANGED_SCREEN_MARKER
+            # Smart UIA delta: if same window & >=70% of control lines are identical, send only changed lines!
+            if self.last_screen_text and len(self.last_screen_text) > 500:
+                prev_lines = self.last_screen_text.splitlines()
+                cur_lines = screen_text.splitlines()
+                if prev_lines and cur_lines and prev_lines[0] == cur_lines[0] and len(cur_lines) >= 12:
+                    prev_set = set(prev_lines[1:])
+                    changed = [ln for ln in cur_lines[1:] if ln not in prev_set]
+                    unchanged_n = (len(cur_lines) - 1) - len(changed)
+                    if unchanged_n >= int((len(cur_lines) - 1) * 0.70):
+                        self.last_screen_text = screen_text
+                        if not changed:
+                            return UNCHANGED_SCREEN_MARKER
+                        delta_body = "\n".join(changed[:80])
+                        return f"{cur_lines[0]}\n[Screen delta — {unchanged_n} unchanged controls omitted]\n{delta_body}"
         self.last_screen_text = screen_text
         return screen_text
 

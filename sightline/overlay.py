@@ -81,7 +81,9 @@ class _Painter:
              (1, 1.8, 0x0B0D0C, 60), (0.75, 3, 0x0B0D0C, 70), (0.5, 4.2, 0x0B0D0C, 80), (0.28, 5.4, 0x0B0D0C, 80))
 
     def __init__(self):
-        self.canvas = ink.Canvas(*desktop.virtual_screen())
+        vs = desktop.virtual_screen()
+        self.canvas = ink.Canvas(*vs, topmost=True)
+        self.glow_canvas = ink.Canvas(*vs, topmost=False) if hasattr(ink.Canvas, "place_above") else None
         self.unit = desktop.scale()
         self.items: list[Drawing] = []
         self.born: dict[int, float] = {}
@@ -89,10 +91,10 @@ class _Painter:
         self.ghost: dict | None = None       # persistent gliding Mirage ghost cursor state for UIA mode
         self.glow_hwnd: int = 0              # controlled window HWND receiving pulsing cyan-violet border glow
         self.glow_started: float = 0.0
+        self.glow_shown = False
         self.trail: list[tuple] = []     # where Sightline moved the pointer: x, y, when
         self.shown = False
-        self.moving = False
-        self.glow_only = False              # fast animation (cursor glide / ripple)
+        self.moving = False              # fast animation (cursor glide / ripple)
         self.glow_only = False           # slow breathing glow (low FPS to keep dwm.exe GPU < 3%)
 
     def _plan(self, d: Drawing, taken: list[Rect], number: int):
@@ -261,15 +263,18 @@ class _Painter:
                     c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xFFFFFF, alpha)
                 if alpha > 0.01 and (arrived < 0.62 or g["fade_at"]):
                     self.moving = True
+        glow_active = False
+        gc = self.glow_canvas
+        if gc is not None:
+            gc.clear()
         if self.glow_hwnd:
             if not desktop.exists(self.glow_hwnd):
                 self.glow_hwnd = 0
             elif desktop.shown(self.glow_hwnd):
                 gl, gt, gr, gb = desktop.frame_rect(self.glow_hwnd)
-                if gr - gl > 40 and gb - gt > 40 and not bg_win.is_window_occluded(self.glow_hwnd, (gl, gt, gr, gb), desktop.OWN_PIDS):
-                    pulse = 0.58 + 0.42 * math.sin((now - self.glow_started) * 2.2)
-                    # Blend sleek cyan (#38BDF8) <-> violet (#A78BFA) along the breathing cycle
-                    mix = 0.5 + 0.5 * math.sin((now - self.glow_started) * 1.1)
+                if gr - gl > 40 and gb - gt > 40:
+                    pulse = 0.62 + 0.38 * math.sin((now - self.glow_started) * 2.0)
+                    mix = 0.5 + 0.5 * math.sin((now - self.glow_started) * 1.0)
                     rr = round(0x38 + (0xA7 - 0x38) * mix)
                     gg = round(0xBD + (0x8B - 0xBD) * mix)
                     bb = round(0xF8 + (0xFA - 0xF8) * mix)
@@ -277,11 +282,21 @@ class _Painter:
                     rad_g = 10.0 * u
                     outer = (gl - round(2 * u), gt - round(2 * u), gr + round(2 * u), gb + round(2 * u))
                     inner = (gl + round(1 * u), gt + round(1 * u), gr - round(1 * u), gb - round(1 * u))
-                    c.stroke_round(outer, glow_col, int(52 * pulse), 6.0 * u, rad_g + 2.0 * u)
-                    c.stroke_round(inner, glow_col, int(130 * pulse), 3.0 * u, rad_g)
-                    c.stroke_round(inner, 0xE0F2FE if mix < 0.5 else 0xEDE9FE, int(205 * pulse), 1.4 * u, rad_g)
+                    target_c = gc if gc is not None else c
+                    target_c.stroke_round(outer, glow_col, int(50 * pulse), 6.0 * u, rad_g + 2.0 * u)
+                    target_c.stroke_round(inner, glow_col, int(130 * pulse), 3.0 * u, rad_g)
+                    target_c.stroke_round(inner, 0xE0F2FE if mix < 0.5 else 0xEDE9FE, int(205 * pulse), 1.4 * u, rad_g)
+                    glow_active = True
                     self.glow_only = True
-        wanted = bool(self.items or self.ripple or self.trail or self.ghost or self.glow_hwnd)
+        if gc is not None:
+            if glow_active or self.glow_shown:
+                gc.show()
+            if glow_active != self.glow_shown:
+                gc.visible(glow_active)
+                self.glow_shown = glow_active
+            if glow_active and self.glow_hwnd:
+                gc.place_above(self.glow_hwnd)
+        wanted = bool(self.items or self.ripple or self.trail or self.ghost or (glow_active and gc is None))
         if wanted or self.shown:
             c.show()
         if wanted != self.shown:
@@ -338,11 +353,13 @@ def _bounds(points: list) -> Rect:
 def _overlay(conn) -> None:
     painter = _Painter()
     hide_from_capture(painter.canvas.hwnd)
+    if painter.glow_canvas is not None:
+        hide_from_capture(painter.glow_canvas.hwnd)
     conn.send(painter.canvas.hwnd)
     while True:
         try:
-            # Fast ~45fps ONLY during brief 0.25s ghost glide/ripple; throttle Window Glow to ~7fps (0.14s) to keep dwm.exe GPU < 3%!
-            wait_s = 0.022 if painter.moving else (0.14 if painter.glow_only else 0.30)
+            # Fast ~45fps ONLY during brief 0.25s ghost glide/ripple; gentle 4fps (0.25s) glow keeps dwm.exe GPU near idle!
+            wait_s = 0.022 if painter.moving else (0.25 if painter.glow_only else 0.35)
             dirty = painter.moving or painter.glow_only
             if conn.poll(wait_s):
                 while conn.poll():
@@ -354,6 +371,8 @@ def _overlay(conn) -> None:
         except (EOFError, OSError):
             return
         painter.canvas.pump()
+        if painter.glow_canvas is not None:
+            painter.glow_canvas.pump()
         if dirty:
             painter.draw()
 

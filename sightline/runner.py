@@ -123,6 +123,7 @@ class View:
 
 
 def norm(s: str) -> str:
+    s = s or ""
     return re.sub(r"(?<=\d),(?=\d{3})", "", re.sub(r"\s+", " ", s.replace("&", "").replace("…", "").replace("...", "")).strip().casefold())  # 1,639 is 1639
 
 
@@ -326,6 +327,7 @@ class Runner(Reflex):
         self._front_pid = 0              # whose window was in front after the last action
         self._pinned_hwnd = 0            # target window pinned at task start for background multitasking
         self._last_type_target = None    # remember last #id typed into so bare type '...' targets the field, not root doc
+        self._perm_bubble_tries: dict[str, int] = {}  # stop looping on Chrome security popups that ignore background clicks
         self.pinned_tab = ""             # active browser TabItem name when pinned
         self.on_needs_focus = None       # optional callback(str) when Strict Dual Cursor hits a stubborn app
         self.watch = Watch(eyes, hands.sleep)    # notices what comes up by itself
@@ -367,8 +369,14 @@ class Runner(Reflex):
 
     def _scene(self, timeout: float = 0.6) -> Scene:
         """Read the pinned target window when multitasking, otherwise the foreground window."""
-        if self.pinned_hwnd and not self.answering and desktop.exists(self.pinned_hwnd):
-            return self.eyes.scene(timeout, hwnd=self.pinned_hwnd)
+        if self._pinned_hwnd and not self.answering:
+            if desktop.exists(self._pinned_hwnd):
+                return self.eyes.scene(timeout, hwnd=self._pinned_hwnd)
+            self.pinned_hwnd = 0
+            self.pinned_tab = ""
+            self._last_type_target = None
+            if not self.missed:
+                self.missed = "The pinned target window closed. Use open to launch it again — do not click controls in the user's other open apps."
         return self.eyes.scene(timeout)
 
     def _find_background(self, target: Target) -> tuple[Control, Scene] | None:
@@ -1045,6 +1053,18 @@ class Runner(Reflex):
         cursor_mode = bg_win.cursor_mode_of(CONFIG)
         self.hands.restore_cursor = cursor_mode != "glide"
         a = action.target
+        if cursor_mode in ("dual", "keep") and a and a.role == "taskbar" and a.name:
+            if self.window_of(a.name):
+                return self.do_focus(Action("focus", text=a.name, raw=f'focus "{a.name}"'))
+            return self.do_open(Action("open", text=a.name, raw=f'open "{a.name}"'))
+        if cursor_mode in ("dual", "keep") and a and a.name and norm(a.name) in ("allow on every visit", "allow this time", "don't allow", "dont allow"):
+            pkey = norm(a.name)
+            self._perm_bubble_tries[pkey] = self._perm_bubble_tries.get(pkey, 0) + 1
+            if self._perm_bubble_tries[pkey] > 2:
+                self._perm_bubble_tries[pkey] = 0
+                if self.on_needs_focus:
+                    self.on_needs_focus("Chrome popup needs 1 click")
+                return Result("fail", f'Chrome blocks background clicks on security permission popups ("{a.name}"). Ask the user to click it once or continue without it.')
         uia_roles = ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem")
         # Tier 1: True cursorless background UIA invoke (ZERO focus stealing, works even when covered!)
         bg = self._find_background(a) if cursor_mode in ("dual", "keep") else None
@@ -1719,6 +1739,26 @@ class Runner(Reflex):
                 if self._ends_something(combo, scene_bg.focused, scene_bg.window):
                     self._ask(f'Sightline wants to press {a.text}\nin "{(scene_bg.window.title or "?")[:80]}"',
                               f"the user refused {a.text}", {"delete"} if re.search("delete|backspace", combo) else set())
+                is_browser = (scene_bg.window.exe or "").lower() in BROWSERS
+                if is_browser and combo == "ctrl+t":
+                    nt = next((c for c in scene_bg.controls if c.role == "button" and norm(c.name) in ("new tab", "add tab")), None)
+                    if nt and nt.key and self.eyes.invoke_control(nt, *nt.center):
+                        self._ghost(nt, *nt.center, "click")
+                        return Result("ok", "opened a new browser tab in background via UIA")
+                if is_browser and combo == "ctrl+w":
+                    tabs = [c for c in scene_bg.controls if c.role == "tab"]
+                    close_btns = [c for c in scene_bg.controls if c.role == "button" and norm(c.name) in ("close", "close tab")]
+                    if len(tabs) > 1 and close_btns:
+                        cb = close_btns[0]
+                        if cb.key and self.eyes.invoke_control(cb, *cb.center):
+                            self._ghost(cb, *cb.center, "click")
+                            return Result("ok", "closed the active browser tab in background via UIA")
+                if is_browser and combo == "ctrl+l":
+                    addr = next((c for c in scene_bg.controls if c.role == "edit" and re.search(r"address|search bar|url", c.name or "", re.I)), None)
+                    if addr:
+                        self._last_type_target = Target(id=addr.id)
+                        self._ghost(addr, *addr.center, "type")
+                        return Result("ok", f'focused address bar #{addr.id} in background')
                 sent_ok = True
                 for _ in range(max(1, a.amount)):
                     sent_ok &= bg_win.post_key(target_hwnd, combo)
@@ -2696,7 +2736,7 @@ class Runner(Reflex):
             elif not pick and other != front and desktop.title(other):
                 # An app that was already open may come forward under another name. Say so, instead of taking it for the right one.
                 if wanted and time.perf_counter() > end - 7:
-                    return Result("weak", f'started "{found[0]}", but the window in front now is "{desktop.title(other)[:60]}". Check whether that is it')
+                    return Result("weak", f'started "{wanted}", but the window in front now is "{(desktop.title(other) or "")[:60]}". Check whether that is it')
                 pick = None if wanted else desktop.describe(other)
             if pick:
                 if not desktop.activate(pick.hwnd, 1.5):
