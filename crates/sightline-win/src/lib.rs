@@ -1,7 +1,8 @@
-//! Windows desktop boundary. No global input injection or focus calls in this engine.
+//! Windows desktop boundary. Global input is isolated in explicit opt-in pointer modes.
 #![cfg(windows)]
 mod capture;
 pub mod input;
+pub mod pointer;
 pub mod overlay;
 pub mod shell;
 mod uia;

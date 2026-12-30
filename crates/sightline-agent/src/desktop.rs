@@ -10,6 +10,7 @@ use sightline_win::{
 use std::{path::PathBuf, process::Command, sync::LazyLock};
 
 pub(crate) struct Desktop {
+    mode:sightline_win::pointer::Mode,
     reader: Reader,
     pub pin: Option<Window>,
     overlay: Option<Overlay>,
@@ -130,6 +131,7 @@ impl Desktop {
             glow: on("SIGHTLINE_WINDOW_GLOW"),
         };
         Ok(Self {
+            mode:sightline_win::pointer::Mode::parse(s.get("SIGHTLINE_CURSOR_MODE")),
             reader: Reader::start()?,
             pin: None,
             overlay: Overlay::start(opts).ok(),
@@ -309,14 +311,14 @@ impl Desktop {
             }
             "click" | "doubleclick" | "rightclick" => {
                 ensure!(a.more.is_empty(), "use one click per line");
-                self.paint(ghost(false));
-                if v == "click"
+                if self.mode.background(){self.paint(ghost(false));}
+                if self.mode.background() && v == "click"
                     && let Some(control) = c
                     && self.invoke(w, control)?
                 {
                     return Ok("invoked".into());
                 }
-                input::post_click(
+                self.mode.click(
                     w,
                     p,
                     if v == "rightclick" {
@@ -324,7 +326,7 @@ impl Desktop {
                     } else {
                         Button::Left
                     },
-                    if v == "doubleclick" { 2 } else { 1 },
+                    if v == "doubleclick" { 2 } else { 1 },||io.stopped(),
                 )?;
             }
             "hover" => {

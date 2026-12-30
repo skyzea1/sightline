@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 mod menu;
-mod ui_test;
 mod telemetry;
+mod ui_test;
 mod worker;
 use anyhow::{Context, Result, ensure};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -110,7 +110,7 @@ struct App {
     editing: Option<String>,
     visible: bool,
     opened: bool,
-    geometry: (u32, u32),
+    geometry: (u32, u32, u32),
     save_at: Option<Instant>,
 }
 impl App {
@@ -471,9 +471,20 @@ impl App {
             self.persist()?;
         }
         self.check_popup();
+        // winit can create or replace the HWND after show() or a DPI transition.
+        for window in [self.card.window(),self.pop.window()]{
+            if window.is_visible(){
+                let id=handle(window);
+                if id!=0{
+                    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW,GWL_EXSTYLE,WS_EX_NOACTIVATE,WS_EX_TRANSPARENT};
+                    let ex=unsafe{GetWindowLongW(HWND(id as _),GWL_EXSTYLE)}as u32;
+                    if ex&WS_EX_NOACTIVATE.0==0||ex&WS_EX_TRANSPARENT.0!=0{chat_style(id)?;}
+                }
+            }
+        }
         let dims = (
             self.bar.window().size().height,
-            self.card.window().size().width,
+            self.card.window().size().width,self.card.window().size().height,
         );
         if self.geometry != dims {
             self.geometry = dims;
@@ -543,7 +554,7 @@ fn launch(root: PathBuf) -> Result<()> {
         editing: None,
         visible: true,
         opened: false,
-        geometry: (0, 0),
+        geometry: (0, 0, 0),
         save_at: None,
     };
     app.stats();
@@ -571,8 +582,12 @@ fn launch(root: PathBuf) -> Result<()> {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let flag=args.next();
-    if flag.as_deref()==Some(std::ffi::OsStr::new("--ui-test")){return ui_test::run(PathBuf::from(args.next().context("missing output directory")?))}
+    let flag = args.next();
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--ui-test")) {
+        return ui_test::run(PathBuf::from(
+            args.next().context("missing output directory")?,
+        ));
+    }
     if flag.as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
         return self_test(&PathBuf::from(args.next().context("missing output path")?));
     }
