@@ -1,6 +1,7 @@
-"""In-app self-updater for standalone Sightline.exe releases from skyzea1/sightline."""
+"""In-app self-updater for Sightline Windows Installer & Portable releases from skyzea1/sightline."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
 import re
@@ -26,6 +27,9 @@ class ReleaseInfo:
     page_url: str
     notes: str = ""
     exe_name: str = "Sightline.exe"
+    setup_url: str = ""
+    setup_name: str = ""
+    setup_size: int = 0
 
 
 VERSION_RE = re.compile(r"^v?(0|[1-9]\d*)\.([0-9])\.([0-9])$")
@@ -66,6 +70,13 @@ def is_newer(remote_tag: str, current_tag: str = VERSION) -> bool:
     return r + (0,) * (n - len(r)) > c + (0,) * (n - len(c))
 
 
+def is_installed_build(target_exe: Path | None = None) -> bool:
+    """Return True when running from an Inno Setup installation (unins000.exe or --onedir _internal folder)."""
+    exe = Path(target_exe or sys.executable).resolve()
+    parent = exe.parent
+    return (parent / "unins000.exe").exists() or (parent / "_internal").is_dir()
+
+
 def _valid_release_url(url: str, repo: str = REPO) -> bool:
     return url.startswith(f"https://github.com/{repo}/releases/download/")
 
@@ -96,7 +107,8 @@ def check(repo: str = REPO) -> ReleaseInfo:
     page_url = str(data.get("html_url") or f"https://github.com/{repo}/releases")
     notes = str(data.get("body") or "").strip()
     exe_url = exe_name = sums_url = ""
-    size = 0
+    setup_url = setup_name = ""
+    size = setup_size = 0
     fallback_exe = ("", "", 0)
     for asset in data.get("assets") or []:
         name = str(asset.get("name") or "")
@@ -106,59 +118,91 @@ def check(repo: str = REPO) -> ReleaseInfo:
             continue
         if low == "sha256sums.txt":
             sums_url = url
+        elif low.startswith("sightline") and low.endswith("-setup.exe"):
+            setup_url, setup_name, setup_size = url, name, int(asset.get("size") or 0)
         elif low.startswith("sightline") and low.endswith("-portable.exe"):
             exe_url, exe_name, size = url, name, int(asset.get("size") or 0)
         elif low == "sightline.exe":
             fallback_exe = (url, name, int(asset.get("size") or 0))
     if not exe_url and fallback_exe[0]:
         exe_url, exe_name, size = fallback_exe
-    if not tag or not exe_url:
-        raise RuntimeError("Latest release does not contain a portable Sightline executable.")
-    return ReleaseInfo(tag, exe_url, sums_url, size, page_url, notes, exe_name)
+    if not tag or (not exe_url and not setup_url):
+        raise RuntimeError("Latest release does not contain a Sightline executable.")
+    return ReleaseInfo(tag, exe_url, sums_url, size, page_url, notes, exe_name, setup_url, setup_name, setup_size)
 
 
-def download_and_verify(info: ReleaseInfo, target_exe: Path, progress=None, repo: str = REPO) -> Path:
-    """Download Sightline.exe next to target_exe and verify SHA-256 against SHA256SUMS.txt."""
-    if not _valid_release_url(info.exe_url, repo):
+def download_and_verify(
+    info: ReleaseInfo,
+    target_exe: Path,
+    progress=None,
+    repo: str = REPO,
+    prefer_installer: bool | None = None,
+    on_pct=None,
+) -> Path:
+    """Download the matching Installer or Portable EXE and verify SHA-256 against SHA256SUMS.txt."""
+    use_setup = bool(info.setup_url) and (
+        prefer_installer if prefer_installer is not None else is_installed_build(target_exe)
+    )
+    dl_url = info.setup_url if use_setup else info.exe_url
+    dl_name = info.setup_name if use_setup else info.exe_name
+    dl_size = info.setup_size if use_setup else info.size
+
+    if not _valid_release_url(dl_url, repo):
         raise ValueError("Refused unexpected download URL.")
     if not info.sums_url or not _valid_release_url(info.sums_url, repo):
         raise ValueError("Release is missing SHA256SUMS.txt; refusing unverified update.")
 
     if progress:
         progress("Fetching checksums\u2026")
+    if on_pct:
+        on_pct(0.03)
     sums_resp = httpx.get(info.sums_url, headers={"User-Agent": "Sightline-Updater"}, timeout=20, follow_redirects=True)
     sums_resp.raise_for_status()
-    expected = parse_sha256sums(sums_resp.text, info.exe_name) or parse_sha256sums(sums_resp.text, "Sightline.exe")
+    expected = parse_sha256sums(sums_resp.text, dl_name) or (
+        "" if use_setup else parse_sha256sums(sums_resp.text, "Sightline.exe")
+    )
     if not expected:
-        raise ValueError(f"Could not find {info.exe_name} hash in SHA256SUMS.txt.")
+        raise ValueError(f"Could not find {dl_name} hash in SHA256SUMS.txt.")
 
-    staged = target_exe.with_name(target_exe.name + ".new")
+    if use_setup:
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", dl_name or f"Sightline-{info.tag}-Setup.exe")
+        staged = Path(tempfile.gettempdir()) / safe_name
+    else:
+        staged = target_exe.with_name(target_exe.name + ".new")
+
     try:
         staged.write_bytes(b"")
     except OSError as e:
-        raise PermissionError(f"Cannot write to {target_exe.parent}: move Sightline.exe to a writable folder.") from e
+        raise PermissionError(f"Cannot write to {staged.parent}: move Sightline.exe to a writable folder.") from e
 
     seen = hashlib.sha256()
     got, last_pct = 0, -1
     try:
-        with httpx.stream("GET", info.exe_url, headers={"User-Agent": "Sightline-Updater"}, timeout=60, follow_redirects=True) as r:
+        with httpx.stream("GET", dl_url, headers={"User-Agent": "Sightline-Updater"}, timeout=90, follow_redirects=True) as r:
             r.raise_for_status()
-            total = int(r.headers.get("content-length") or info.size or 0)
+            total = int(r.headers.get("content-length") or dl_size or 0)
             with staged.open("wb") as f:
                 for chunk in r.iter_bytes(chunk_size=1 << 18):
                     seen.update(chunk)
                     f.write(chunk)
                     got += len(chunk)
-                    if progress and total:
+                    if total:
                         pct = min(99, got * 100 // total)
                         if pct != last_pct:
                             last_pct = pct
-                            progress(f"Downloading {info.tag}\u2026 {pct}% ({got // 1_000_000}/{total // 1_000_000} MB)")
+                            if on_pct:
+                                on_pct(0.05 + 0.90 * (pct / 100.0))
+                            if progress:
+                                progress(f"Downloading {info.tag}\u2026 {pct}% ({got // 1_000_000}/{max(1, total // 1_000_000)} MB)")
         if progress:
             progress("Verifying SHA-256\u2026")
+        if on_pct:
+            on_pct(0.97)
         if seen.hexdigest().lower() != expected:
             staged.unlink(missing_ok=True)
             raise ValueError("SHA-256 mismatch! Update rejected for safety.")
+        if on_pct:
+            on_pct(1.0)
         return staged
     except Exception:
         staged.unlink(missing_ok=True)
@@ -172,7 +216,7 @@ _PYI_ENV_KEYS = (
 
 
 def _clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Return an environment stripped of PyInstaller onefile temp variables so the restarted .exe extracts fresh."""
+    """Return an environment stripped of PyInstaller temp variables so the restarted .exe runs clean."""
     env = dict(os.environ if base is None else base)
     mei = str(getattr(sys, "_MEIPASS", "") or "").lower()
     for k in list(env):
@@ -186,30 +230,50 @@ def _clean_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def _ps_quote(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+
 def apply_and_restart(staged: Path, target_exe: Path) -> None:
-    """Spawn a tiny detached helper script that waits for exit, swaps Sightline.exe, and restarts it cleanly."""
+    """Apply the downloaded update cleanly with zero black console popups and auto-launch Sightline."""
     if sys.platform != "win32":
         raise RuntimeError("Self-update restart is supported on Windows standalone builds only.")
-    bat = Path(tempfile.gettempdir()) / f"sightline_update_{os.getpid()}.cmd"
-    src = str(staged.resolve()).replace("%", "%%")
-    dst = str(target_exe.resolve()).replace("%", "%%")
-    clears = "".join(f'set "{k}="\r\n' for k in _PYI_ENV_KEYS)
-    bat.write_text(
-        "@echo off\r\n"
-        "setlocal\r\n"
-        + clears
-        + f'set "SRC={src}"\r\n'
-        + f'set "DST={dst}"\r\n'
-        + "for /L %%i in (1,1,45) do (\r\n"
-        + '  move /Y "%SRC%" "%DST%" >nul 2>&1\r\n'
-        + '  if not exist "%SRC%" goto launch\r\n'
-        + "  timeout /t 1 /nobreak >nul\r\n"
-        + ")\r\n"
-        + ":launch\r\n"
-        + "timeout /t 1 /nobreak >nul\r\n"
-        + 'start "" "%DST%"\r\n'
-        + 'del "%~f0" >nul 2>&1\r\n',
-        encoding="utf-8",
+
+    resolved_staged = staged.resolve()
+    # Installed build: launch Inno Setup with /SILENT (clean native progress bar, zero console, auto-relaunch).
+    if resolved_staged.name.lower().endswith("-setup.exe"):
+        subprocess.Popen(
+            [str(resolved_staged), "/SILENT", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS"],
+            env=_clean_env(),
+            close_fds=True,
+        )
+        return
+
+    # Portable build: run a completely hidden PowerShell helper (CREATE_NO_WINDOW only — never cmd.exe / timeout.exe).
+    src = _ps_quote(str(resolved_staged))
+    dst = _ps_quote(str(target_exe.resolve()))
+    pid = os.getpid()
+    clears = "; ".join(f"Remove-Item Env:{k} -ErrorAction SilentlyContinue" for k in _PYI_ENV_KEYS)
+    ps_script = (
+        f"{clears}; "
+        f"try {{ Wait-Process -Id {pid} -Timeout 30 -ErrorAction SilentlyContinue }} catch {{}}; "
+        f"$src = {src}; $dst = {dst}; "
+        "for ($i = 0; $i -lt 40; $i++) { "
+        "  try { Move-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop; break } "
+        "  catch { Start-Sleep -Milliseconds 250 } "
+        "}; "
+        "Start-Sleep -Milliseconds 200; "
+        "Start-Process -FilePath $dst"
     )
-    flags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
-    subprocess.Popen(["cmd.exe", "/c", str(bat)], env=_clean_env(), creationflags=flags, close_fds=True)
+    encoded = base64.b64encode(ps_script.encode("utf-16-le")).decode("ascii")
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 0
+    CREATE_NO_WINDOW = 0x08000000
+    subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+        env=_clean_env(),
+        creationflags=CREATE_NO_WINDOW,
+        startupinfo=si,
+        close_fds=True,
+    )

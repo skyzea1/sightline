@@ -9,15 +9,12 @@ import threading
 import time
 
 from . import models
-from .agent import Agent
-from .eyes import ACTIONABLE, Eyes
-from .hands import Hands
-from .overlay import Overlay
 from .models import CONFIG, PROVIDERS, Model, ModelError, load_env
 from .system import MAC, PC, SYSTEM, desktop
 
 
 def doctor(spec: str) -> int:
+    from .eyes import ACTIONABLE, Eyes
     ok = True
 
     def line(good: bool | None, text: str) -> None:
@@ -104,6 +101,10 @@ def main() -> int:
         return 1
     if model:
         threading.Thread(target=model.warm, daemon=True).start()
+    from .agent import Agent
+    from .eyes import Eyes
+    from .hands import Hands
+    from .overlay import Overlay
     eyes, overlay = Eyes(), Overlay()
     overlay.ready()
     agent = Agent(model, eyes, Hands(), overlay=overlay)

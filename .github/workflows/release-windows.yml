@@ -93,6 +93,39 @@ jobs:
           Get-Content $out
           Get-Item $portableExe | Select-Object Name, Length
 
+      - name: Build fast Installed app (--onedir)
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean `
+            --onedir --windowed `
+            --name "Sightline" `
+            --icon sightline/sightline.ico `
+            --add-data "sightline/silero_vad_v6.onnx;sightline" `
+            --add-data "sightline/sightline.ico;sightline" `
+            --add-data "skills;skills" `
+            --collect-all onnxruntime `
+            --collect-all dxcam `
+            --collect-all sounddevice `
+            --collect-all comtypes `
+            --collect-submodules sightline `
+            --hidden-import tkinter `
+            --hidden-import PIL._tkinter_finder `
+            --hidden-import h2 `
+            --hidden-import httpx `
+            --hidden-import websockets `
+            launcher/standalone_entry.py
+
+      - name: Smoke-test fast Installed EXE (--onedir)
+        shell: pwsh
+        run: |
+          $appExe = ".\dist\Sightline\Sightline.exe"
+          $out = "$env:TEMP\sightline_onedir_selftest.txt"
+          if (Test-Path $out) { Remove-Item $out }
+          $proc = Start-Process -FilePath $appExe -ArgumentList "--self-test", $out -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "$appExe --self-test exited with $($proc.ExitCode)" }
+          if (-not (Test-Path $out)) { throw "Onedir self-test output file missing!" }
+          Get-Content $out
+
       - name: Build Windows Installer (Inno Setup)
         shell: pwsh
         run: |
@@ -107,8 +140,8 @@ jobs:
             choco install innosetup -y --no-progress
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
-          $portableRel = "..\dist\Sightline-$tag-Portable.exe"
-          & $iscc "/DAppVersion=$ver" "/DAppTag=$tag" "/DSourceExe=$portableRel" "installer\Sightline.iss"
+          $sourceDir = "..\dist\Sightline"
+          & $iscc "/DAppVersion=$ver" "/DAppTag=$tag" "/DSourceDir=$sourceDir" "installer\Sightline.iss"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           $setupExe = ".\dist\Sightline-$tag-Setup.exe"
           if (-not (Test-Path $setupExe)) { throw "Installer not created: $setupExe" }

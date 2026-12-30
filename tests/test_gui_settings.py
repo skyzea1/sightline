@@ -1104,3 +1104,94 @@ def test_v204_dual_cursor_printwindow_postmessage_and_strict_mode(monkeypatch):
     assert res_fail.status == "fail" and "Needs focus to click" in res_fail.note
     assert events["phys_click"] == [] and events["activate"] == []
     assert len(events["needs_focus"]) == 1
+
+
+def test_v206_silent_updater_onedir_and_fast_startup(tmp_path, monkeypatch):
+    """Verify v2.0.6: zero cmd/timeout popups, installer /SILENT auto-launch, onedir packaging, and lazy startup imports."""
+    import hashlib
+    from sightline import updater
+
+    # 1. check() parses both Setup and Portable assets
+    payload = b"MZ-setup-bytes"
+    good_sha = hashlib.sha256(payload).hexdigest()
+    rel_json = {
+        "tag_name": "v2.0.6",
+        "html_url": "https://github.com/skyzea1/sightline/releases/tag/v2.0.6",
+        "assets": [
+            {"name": "Sightline-v2.0.6-Setup.exe", "size": len(payload),
+             "browser_download_url": "https://github.com/skyzea1/sightline/releases/download/v2.0.6/Sightline-v2.0.6-Setup.exe"},
+            {"name": "Sightline-v2.0.6-Portable.exe", "size": len(payload),
+             "browser_download_url": "https://github.com/skyzea1/sightline/releases/download/v2.0.6/Sightline-v2.0.6-Portable.exe"},
+            {"name": "SHA256SUMS.txt", "size": 120,
+             "browser_download_url": "https://github.com/skyzea1/sightline/releases/download/v2.0.6/SHA256SUMS.txt"},
+        ],
+    }
+
+    class _FakeResp:
+        status_code = 200
+        def __init__(self, text="", data=b"", json_data=None):
+            self.text, self._data, self._json = text, data, json_data
+            self.headers = {"content-length": str(len(data))} if data else {}
+        def raise_for_status(self): pass
+        def json(self): return self._json
+        def iter_bytes(self, chunk_size=1024): yield self._data
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    monkeypatch.setattr(
+        updater.httpx, "get",
+        lambda url, **k: _FakeResp(json_data=rel_json) if "api.github.com" in url else _FakeResp(text=f"{good_sha}  Sightline-v2.0.6-Setup.exe\n"),
+    )
+    monkeypatch.setattr(updater.httpx, "stream", lambda *a, **k: _FakeResp(data=payload))
+
+    info = updater.check()
+    assert info.setup_name == "Sightline-v2.0.6-Setup.exe"
+    assert info.exe_name == "Sightline-v2.0.6-Portable.exe"
+
+    # 2. Installed build detection (_internal or unins000.exe)
+    inst_dir = tmp_path / "Installed"
+    inst_dir.mkdir()
+    (inst_dir / "_internal").mkdir()
+    inst_exe = inst_dir / "Sightline.exe"
+    inst_exe.write_bytes(b"old")
+    assert updater.is_installed_build(inst_exe) is True
+
+    port_dir = tmp_path / "Portable"
+    port_dir.mkdir()
+    port_exe = port_dir / "Sightline-v2.0.5-Portable.exe"
+    port_exe.write_bytes(b"old")
+    assert updater.is_installed_build(port_exe) is False
+
+    # 3. download_and_verify selects Setup installer for installed builds and reports percentage
+    pcts = []
+    staged_setup = updater.download_and_verify(info, inst_exe, on_pct=pcts.append)
+    assert staged_setup.name.endswith("-Setup.exe")
+    assert pcts and pcts[-1] == 1.0
+    staged_setup.unlink(missing_ok=True)
+
+    # 4. apply_and_restart launches /SILENT for Setup and hidden PowerShell (no cmd/timeout) for Portable
+    calls = []
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw)))
+
+    fake_setup = tmp_path / "Sightline-v2.0.6-Setup.exe"
+    fake_setup.write_bytes(b"setup")
+    updater.apply_and_restart(fake_setup, inst_exe)
+    assert "/SILENT" in calls[-1][0] and "/CLOSEAPPLICATIONS" in calls[-1][0]
+
+    fake_port = port_exe.with_name(port_exe.name + ".new")
+    fake_port.write_bytes(b"new")
+    updater.apply_and_restart(fake_port, port_exe)
+    cmd_port, kw_port = calls[-1]
+    assert cmd_port[0].lower() == "powershell.exe"
+    assert "-EncodedCommand" in cmd_port
+    assert kw_port.get("creationflags") == 0x08000000  # CREATE_NO_WINDOW only (no DETACHED_PROCESS)
+
+    # 5. Source checks: no timeout /t in updater.py, onedir + WizardSilent in Sightline.iss, lazy imports in __main__.py
+    upd_src = Path("sightline/updater.py").read_text(encoding="utf-8")
+    assert "timeout /t" not in upd_src
+    iss_src = Path("installer/Sightline.iss").read_text(encoding="utf-8")
+    assert "SourceDir" in iss_src and "recursesubdirs" in iss_src and "Check: WizardSilent" in iss_src
+    main_src = Path("sightline/__main__.py").read_text(encoding="utf-8")
+    top_main = main_src.split("def doctor")[0]
+    assert "from .eyes import" not in top_main and "from .hands import" not in top_main

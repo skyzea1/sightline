@@ -1,13 +1,14 @@
 ; Sightline Windows Per-User Installer (Inno Setup 6)
 ; Built from source in GitHub Actions - no admin privileges required.
+; Uses fast --onedir layout so Sightline launches immediately without per-run temp extraction.
 #ifndef AppVersion
-  #define AppVersion "2.0.0"
+  #define AppVersion "2.0.6"
 #endif
 #ifndef AppTag
-  #define AppTag "v2.0.0"
+  #define AppTag "v2.0.6"
 #endif
-#ifndef SourceExe
-  #define SourceExe "..\dist\Sightline-v2.0.0-Portable.exe"
+#ifndef SourceDir
+  #define SourceDir "..\dist\Sightline"
 #endif
 
 [Setup]
@@ -32,6 +33,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
+CloseApplicationsFilter=*.exe
 RestartApplications=no
 
 [Languages]
@@ -42,7 +44,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startup"; Description: "Start Sightline automatically when Windows starts"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
-Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "Sightline.exe"; Flags: ignoreversion
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Sightline"; Filename: "{app}\Sightline.exe"
@@ -53,3 +55,4 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\Sightline.exe"; Description: "{cm:LaunchProgram,Sightline}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Sightline.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent

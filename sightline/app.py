@@ -19,14 +19,10 @@ from PIL import Image, ImageDraw, ImageTk
 from . import cache, ink, models, updater
 from .agent import NEW_CHAT_ASKED, NEW_WORDS, NO_REQUEST, NOT_MEANT, STOPPED, Agent, beside, complete, early_motion, first_steps, opens_first, steering, wants_answer
 from .allow import ALWAYS
-from .eyes import Eyes
-from .hands import Hands
-from .live import ForegroundStream
 from .instructions import Instructions
 from .look import CLOSE, GEAR, MIC, SHIELD, SOUND, SOUND_OFF, STOP, font, on_canvas, on_label
 from . import natural
 from .models import BUNDLE, CHOICE, EARS, ROOT, TITLES, Model, ModelError, calibrate
-from .overlay import Overlay
 from .panel import Panel
 from .system import MAC, PC, SYSTEM, desktop
 from .timer import spell
@@ -2310,6 +2306,10 @@ class App:
         done.wait(0.5)
 
     def _work(self) -> None:
+        from .eyes import Eyes
+        from .hands import Hands
+        from .live import ForegroundStream
+        from .overlay import Overlay
         overlay = Overlay()
         overlay.ready()
         eyes = Eyes()

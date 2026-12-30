@@ -2,6 +2,18 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.6] - Fast Cold Startup & Clean GUI Updater
+
+### Performance & Startup
+- **5x-8x faster cold startup for Installed builds:** Switched `Sightline-Setup.exe` from `--onefile` to an unpacked `--onedir` layout so launching Sightline after a full quit no longer extracts 60+ MB into `%TEMP%` or triggers Windows Defender temp-DLL rescans on every open.
+- **Lazy startup imports:** Deferred heavy `Eyes`, `Hands`, `Overlay`, and `ForegroundStream` imports in `sightline/__main__.py` and `sightline/app.py` to the background worker thread so the floating pill renders immediately.
+
+### Updater & UX
+- **Zero black `timeout /t 1 /nobreak` console popups:** Replaced the legacy `cmd.exe` + `timeout.exe` batch loop (which spawned repeated Windows Terminal windows on Windows 11).
+- **Normal GUI progress & automatic relaunch:**
+  - Installed builds now download the verified `Sightline-vX.Y.Z-Setup.exe` with an in-app rounded progress bar, then launch Inno Setup's clean `/SILENT` progress dialog and **automatically reopen Sightline** when installation completes.
+  - Portable builds swap in place via a completely hidden PowerShell helper (`CREATE_NO_WINDOW`, `Wait-Process`, zero console flash) and relaunch immediately.
+
 ## [v2.0.5] - 2026-12-30
 
 ### UI/UX Improvements

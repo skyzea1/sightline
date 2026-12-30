@@ -28,7 +28,7 @@ class Panel:
         self.trying = ""                    # the model that is being tried out
         self.ears_note, self.ears_bad = "", False      # the line under the transcription model
         self.voice_note, self.voice_bad = "", False    # the line under the voices
-        self.update_note, self.update_bad, self.updating = "", False, False
+        self.update_note, self.update_bad, self.updating, self.update_pct = "", False, False, 0.0
         self._tip_win = None
         self.ears = False                   # the pages are about the transcription model
         self.provider = ""                  # the one whose models are listed
@@ -872,7 +872,17 @@ class Panel:
         msg = c.create_text(px(14), px(6), anchor="nw", width=self.wide - px(28),
                             text=f"Current: {updater.VERSION}  \u00b7  {updater.REPO}\n{status}",
                             font=self.fonts["small"], fill=BAD if self.update_bad else FAINT)
-        y = c.bbox(msg)[3] + px(12)
+        y = c.bbox(msg)[3] + px(10)
+        if self.updating:
+            bar_w, bar_h = self.wide - px(28), px(6)
+            track = self._on(bar_w, bar_h, bar_h // 2, "#3a3a3d", BG)
+            c.create_image(px(14), y, anchor="nw", image=track)
+            fill_w = max(bar_h, round(bar_w * max(0.04, min(1.0, self.update_pct))))
+            fill_img = self._on(fill_w, bar_h, bar_h // 2, BLUE, "#3a3a3d")
+            c.create_image(px(14), y, anchor="nw", image=fill_img)
+            y += bar_h + px(10)
+        else:
+            y += px(2)
         if has_new and not self.updating:
             w, h = self.wide - px(8), px(34)
             usual, bright = self._on(w, h, h // 2, BLUE, BG), self._on(w, h, h // 2, "#b4d9fb", BG)
@@ -912,12 +922,17 @@ class Panel:
         if not info or self.updating:
             return
         self.updating = True
+        self.update_pct = 0.02
         self.update_note, self.update_bad = f"Starting download of {info.tag}\u2026", False
         self.updates()
 
-        def set_note(text: str, bad: bool = False):
+        def set_state(text: str | None = None, pct: float | None = None, bad: bool = False):
             def ui():
-                self.update_note, self.update_bad = text, bad
+                if text is not None:
+                    self.update_note = text
+                if pct is not None:
+                    self.update_pct = pct
+                self.update_bad = bad
                 if self.shown and self.page == "updates":
                     self.updates()
             self.app.ui.put(ui)
@@ -925,13 +940,21 @@ class Panel:
         def work():
             try:
                 exe = Path(sys.executable).resolve()
-                staged = updater.download_and_verify(info, exe, progress=lambda t: set_note(t, False))
-                set_note(f"Applying {info.tag} and restarting\u2026", False)
+                staged = updater.download_and_verify(
+                    info,
+                    exe,
+                    progress=lambda t: set_state(text=t, bad=False),
+                    on_pct=lambda p: set_state(pct=p, bad=False),
+                )
+                is_setup = staged.name.lower().endswith("-setup.exe")
+                msg_apply = f"Installing {info.tag}\u2026 Sightline will reopen automatically." if is_setup else f"Applying {info.tag} and restarting\u2026"
+                set_state(text=msg_apply, pct=1.0, bad=False)
                 updater.apply_and_restart(staged, exe)
                 self.app.ui.put(self.app.quit)
             except Exception as e:
                 def fail():
                     self.updating = False
+                    self.update_pct = 0.0
                     self.update_note, self.update_bad = f"Update failed: {str(e)[:160]}", True
                     if self.shown and self.page == "updates":
                         self.updates()
