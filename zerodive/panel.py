@@ -49,6 +49,8 @@ class Panel:
         self.head, self.body = tk.Canvas(self.frame, height=1, **look), tk.Canvas(self.frame, height=1, yscrollincrement=1, **look)
         self.head.pack(side="top", fill="x")
         self.body.pack(side="top", fill="both", expand=True)
+        for _c in (self.head, self.body):
+            _c.bind("<Button-1>", lambda _e: self.app._unpin_stats_pop(), add="+")
         self.field = tk.Entry(self.head, bg=PLATE, fg=INK, insertbackground=INK, relief="flat", bd=0, highlightthickness=0, font=font(px(14)))
         self.field.bind("<KeyRelease>", self._typed)
         for key, step in (("<Down>", 1), ("<Up>", -1), ("<Tab>", 1), ("<Shift-Tab>", -1)):
@@ -197,6 +199,9 @@ class Panel:
         return "break"
 
     def _escaped(self, _event) -> None:
+        if self.app._stats_pinned or self.app._stats_open:
+            self.app._unpin_stats_pop()
+            return
         if self.shown:
             if self.app.agent:
                 self.app.agent.hands.ignore_esc()      # it must not stop the task as well
@@ -335,8 +340,16 @@ class Panel:
         self.field.configure(show="")
 
     def _end(self, head: int, body: int, most: int = 372) -> None:
-        """Give both parts their height. A long list scrolls."""
-        self.length, self.view = body, min(body, self.px(most) - head)
+        """Give both parts their height. A long list scrolls without overlapping the footer."""
+        cap = self.px(most)
+        try:
+            scr = desktop.monitor_rect(self.app.x + self.app.wide // 2, self.app.y + self.app.high // 2)
+            avail = (scr[3] - scr[1]) - self.app.high - (self.app.stats_high if self.app._stats_visible() else 0) - self.px(96)
+            if avail >= self.px(260):
+                cap = min(cap, avail)
+        except Exception:
+            pass
+        self.length, self.view = body, min(body, max(self.px(120), cap - head))
         self.head.configure(height=max(1, head))
         self.body.configure(height=self.view, scrollregion=(0, 0, self.wide, max(body, self.view)))
         self.body.yview_moveto(0)
@@ -461,7 +474,7 @@ class Panel:
         y = self._row(c, y, "new", "New chat", after(app.new_chat))
         y = self._row(c, y, "home", "Move back to the top centre", after(app.move_home))
         y = self._row(c, y, "quit", "Close ZeroDive", app.quit)
-        self._end(0, y, 580)
+        self._end(0, y + px(6), 680)
 
     def _hearing(self, top: int) -> int:
         """The second plate: who writes down speech."""

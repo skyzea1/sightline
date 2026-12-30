@@ -368,3 +368,35 @@ def test_updater_versioned_portable_asset(tmp_path, monkeypatch):
     assert info.exe_name == "ZeroDive-v1.0.8-Portable.exe"
     staged = updater.download_and_verify(info, tmp_path / "ZeroDive.exe")
     assert staged.read_bytes() == payload
+
+
+def test_stats_popover_placement_and_alignment():
+    from zerodive.app import App
+
+    screen = (0, 0, 1920, 1080)
+    card_left, card_top, card_wide, card_high, stats_high = 700, 60, 420, 640, 34
+    mid_cx = card_left + card_wide // 2
+
+    # 1. Session statistics opens below panel, left-aligned with panel left edge
+    x1, y1, f1 = App._place_stats_pop("perf", 296, 140, card_left, card_top, card_wide, card_high, stats_high, mid_cx, screen, gap=7)
+    assert x1 == card_left
+    assert y1 == card_top + card_high + 7
+    assert f1 is False
+
+    # 2. Token usage opens below panel, centered under center pill within panel bounds
+    x2, y2, f2 = App._place_stats_pop("tok", 276, 160, card_left, card_top, card_wide, card_high, stats_high, mid_cx, screen, gap=7)
+    assert x2 == round(mid_cx - 276 / 2)
+    assert card_left <= x2 <= card_left + card_wide - 276
+    assert y2 == card_top + card_high + 7
+    assert f2 is False
+
+    # 3. Context used opens below panel, right-aligned with panel right edge
+    x3, y3, f3 = App._place_stats_pop("ctx", 292, 150, card_left, card_top, card_wide, card_high, stats_high, mid_cx, screen, gap=7)
+    assert x3 == card_left + card_wide - 292
+    assert y3 == card_top + card_high + 7
+    assert f3 is False
+
+    # 4. Screen-edge fallback flips above footer only when space below is insufficient
+    x4, y4, f4 = App._place_stats_pop("ctx", 292, 150, card_left, 400, card_wide, 620, stats_high, mid_cx, screen, gap=7)
+    assert f4 is True
+    assert y4 == 400 + 620 - stats_high - 150 - 7

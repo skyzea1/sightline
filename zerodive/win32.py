@@ -424,6 +424,33 @@ def off_taskbar(hwnd: int) -> None:
     _style(hwnd, lambda s: (s | 0x80) & ~0x40000)
 
 
+def round_popup(hwnd: int, border_rgb: int = 0x404044, radius: int = 12) -> None:
+    """Apply native Windows 11 DWM rounded corners, soft drop shadow, and subtle 1px border (Win10 region fallback)."""
+    try:
+        dwmapi.DwmSetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
+        dwmapi.DwmSetWindowAttribute.restype = ctypes.c_long
+        pref = ctypes.c_int(2)  # DWMWCP_ROUND
+        hr = dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), ctypes.sizeof(pref))
+        # DWMWA_BORDER_COLOR expects 0x00BBGGRR COLORREF
+        r, g, b = (border_rgb >> 16) & 0xFF, (border_rgb >> 8) & 0xFF, border_rgb & 0xFF
+        colorref = w.DWORD((b << 16) | (g << 8) | r)
+        dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(colorref), ctypes.sizeof(colorref))
+        if hr == 0:
+            return
+    except Exception:
+        pass
+    try:
+        rect = w.RECT()
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            gdi32 = ctypes.WinDLL("gdi32")
+            w_px, h_px = rect.right - rect.left, rect.bottom - rect.top
+            rgn = gdi32.CreateRoundRectRgn(0, 0, w_px + 1, h_px + 1, radius * 2, radius * 2)
+            if rgn:
+                user32.SetWindowRgn(hwnd, rgn, True)
+    except Exception:
+        pass
+
+
 def trim_memory() -> None:
     """Ask Windows to release unused working-set pages after heavy ONNX model loads."""
     import gc

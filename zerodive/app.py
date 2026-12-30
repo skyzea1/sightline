@@ -229,11 +229,24 @@ class App:
         self.text.pack(side="top", fill="both", expand=True)
         self.show_stats = models.CONFIG.get("ZERODIVE_SHOW_STATS", "1") != "0"
         self.stats = self._fresh_stats()
-        self.stats_high = px(24)
-        self.stats_bar = tk.Canvas(self.card, bg="#262626", height=self.stats_high, highlightthickness=0, bd=0)
+        self.stats_high = px(34)
+        self.stats_bar = tk.Canvas(self.card, bg=BG, height=self.stats_high, highlightthickness=0, bd=0)
         self._stats_pop = None
+        self._stats_open = ""
+        self._stats_pinned = ""
         self._stats_hover = ""
-        self.stats_bar.bind("<Leave>", lambda _e: self._hide_stats_pop())
+        self._stats_in_pop = False
+        self._stats_open_job = None
+        self._stats_close_job = None
+        self._stats_pills: dict[str, tuple[int, int, int, int]] = {}
+        self._stats_art: list = []
+        self._stats_pop_art: list = []
+        self.card_left = 0
+        self.stats_bar.bind("<Motion>", self._stats_motion)
+        self.stats_bar.bind("<Leave>", self._stats_leave)
+        self.stats_bar.bind("<Button-1>", self._stats_click)
+        self.text.bind("<Button-1>", lambda _e: self._unpin_stats_pop(), add="+")
+        r.bind("<Button-1>", lambda _e: self._unpin_stats_pop(), add="+")
         self.text.tag_configure("you", foreground="#bdbdbd")
         self.text.tag_configure("zerodive", foreground=INK)
         self.text.tag_configure("step", foreground="#bdbdbd", font=font(px(12)), spacing3=0)
@@ -422,7 +435,7 @@ class App:
         top = y + h + px(8)
         if self.card_high and top + self.card_high > screen[3] and y - px(8) - self.card_high >= screen[1]:
             top = y - px(8) - self.card_high                  # the bar is low on the screen, so the card goes above it
-        self.card_top = top
+        self.card_left, self.card_top = left, top
         shapes = [((x, y, x + w, y + h), min(h, self.low) / 2)]
         if self.card_high:
             self.card.geometry(f"{self.card_wide - 2 * px(7)}x{self.card_high - 2 * px(7)}+{left + px(7)}+{top + px(7)}")
@@ -439,6 +452,8 @@ class App:
         for grow, colour in () if not self.over else ((px(9.5) + 1, 0x3A3A3A), (px(9.5), 0x585858)):
             c.fill((hole[0] - grow, hole[1] - grow, hole[0] + grow, hole[1] + grow), colour, 255, grow)
         c.show()
+        if getattr(self, "_stats_pop", None) is not None and self._stats_open:
+            self._reposition_stats_pop()
 
     def _save(self, **changes) -> None:
         self.settings.update(changes)
@@ -912,7 +927,7 @@ class App:
                 self.card.deiconify()
                 self._stack()
             else:
-                self._hide_stats_pop()
+                self._unpin_stats_pop()
                 self.card.withdraw()
 
     def _shown(self) -> list[tuple[str, str]]:
@@ -1542,129 +1557,433 @@ class App:
         if self._stats_visible():
             self._draw_stats_bar()
 
+    def _pill_plate(self, wide: int, high: int, radius: float, colour: str, outline: str = "", ground: str = BG) -> ImageTk.PhotoImage:
+        """Anti-aliased rounded pill plate (4x supersampled) with optional crisp 1px border."""
+        scale = 4
+        w, h = max(2, int(wide)), max(2, int(high))
+        im = Image.new("RGB", (w * scale, h * scale), ground)
+        draw = ImageDraw.Draw(im)
+        box = (0, 0, w * scale - 1, h * scale - 1)
+        if outline:
+            draw.rounded_rectangle(box, radius * scale, fill=colour, outline=outline, width=scale)
+        else:
+            draw.rounded_rectangle(box, radius * scale, fill=colour)
+        return ImageTk.PhotoImage(im.resize((w, h), Image.Resampling.LANCZOS), master=self.root)
+
+    @staticmethod
+    def _place_stats_pop(
+        kind: str,
+        pw: int,
+        ph: int,
+        card_left: int,
+        card_top: int,
+        card_wide: int,
+        card_high: int,
+        stats_high: int,
+        mid_center_x: int,
+        screen: tuple[int, int, int, int],
+        gap: int = 7,
+    ) -> tuple[int, int, bool]:
+        """Compute (x, y, flipped_above) for a telemetry popover opening below the settings panel."""
+        card_right = card_left + card_wide
+        card_bottom = card_top + card_high
+        if kind == "perf":
+            px_x = card_left
+        elif kind == "ctx":
+            px_x = card_right - pw
+        else:
+            px_x = round(mid_center_x - pw / 2)
+            px_x = max(card_left, min(px_x, card_right - pw))
+        px_x = max(screen[0] + 6, min(px_x, screen[2] - pw - 6))
+        px_y = card_bottom + gap
+        flipped = False
+        if px_y + ph > screen[3] - 6:
+            above_y = card_bottom - stats_high - ph - gap
+            if above_y >= screen[1] + 6:
+                px_y = above_y
+                flipped = True
+        return int(px_x), int(px_y), flipped
+
+    def _draw_gauge_icon(self, c: tk.Canvas, cx: int, cy: int, r: int, col: str, tags: str = "") -> None:
+        c.create_arc(cx - r, cy - r, cx + r, cy + r, start=0, extent=180, style="arc", outline=col, width=max(1.3, self.unit * 1.4), tags=tags)
+        c.create_line(cx, cy + 1, cx + round(r * 0.62), cy - round(r * 0.55), fill=col, width=max(1.3, self.unit * 1.4), capstyle="round", tags=tags)
+        c.create_oval(cx - 1, cy, cx + 1, cy + 2, fill=col, outline=col, tags=tags)
+
+    def _draw_stack_icon(self, c: tk.Canvas, cx: int, cy: int, r: int, col: str, tags: str = "") -> None:
+        w = max(1.1, self.unit * 1.2)
+        c.create_oval(cx - r, cy - r, cx + r, cy - round(r * 0.25), outline=col, width=w, tags=tags)
+        c.create_arc(cx - r, cy - round(r * 0.55), cx + r, cy + round(r * 0.35), start=180, extent=180, style="arc", outline=col, width=w, tags=tags)
+        c.create_arc(cx - r, cy - round(r * 0.05), cx + r, cy + r, start=180, extent=180, style="arc", outline=col, width=w, tags=tags)
+
+    def _draw_ring_icon(self, c: tk.Canvas, cx: int, cy: int, r: int, pct: int, track: str = "#6b6b70", tags: str = "") -> None:
+        w = max(1.6, self.unit * 1.8)
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline=track, width=w, tags=tags)
+        if pct > 0:
+            col = "#7ec3ff" if pct < 70 else "#f6c177" if pct < 90 else "#ff8a8a"
+            c.create_arc(cx - r, cy - r, cx + r, cy + r, start=90, extent=-max(8, round(3.6 * pct)),
+                         style="arc", outline=col, width=w + 0.2, tags=tags)
+
     def _draw_stats_bar(self) -> None:
         c = self.stats_bar
         u = self.unit
         px = lambda n: round(n * u)
         w = max(px(280), self.card_wide - 2 * px(7))
         h = self.stats_high
-        c.configure(width=w, height=h)
+        c.configure(width=w, height=h, bg=BG)
         c.delete("all")
-        c.create_line(0, 0, w, 0, fill="#3c3c3c")
+        self._stats_art = []
+        self._stats_pills = {}
+        # Subtle 1px top separator blended cleanly into BG (approx rgba(255,255,255,0.08) over #585858)
+        c.create_line(px(4), 0, w - px(4), 0, fill="#676767")
+
         s = self.stats
         tps = (s["tokens_out"] / (s["llm_ms"] / 1000.0)) if s["llm_ms"] > 50 and s["tokens_out"] > 0 else 0.0
         total_tok = s["tokens_in"] + s["tokens_out"]
         cache_pct = round(100 * s["tokens_cached"] / s["tokens_in"]) if s["tokens_in"] > 0 else 0
         ctx_pct = min(100, round(100 * s["last_in"] / s["ctx_max"])) if s["ctx_max"] > 0 else 0
-        left_txt = f"{s['turns']}t {s['steps']}s · {round(tps)} tok/s" if s["steps"] else "0t 0s · -- tok/s"
-        mid_txt = f"{self._fmt_tok(total_tok)} tok · {cache_pct}%"
+
+        sf = tkfont.Font(root=self.root, font=font(px(10)))
+        wide_mode = w >= px(465)
+        tps_s = f"{round(tps)} tok/s" if s["steps"] and tps > 0 else "-- tok/s"
+        if wide_mode:
+            left_txt = f"{s['turns']} turns {s['steps']} steps · {tps_s}"
+            mid_txt = f"{self._fmt_tok(total_tok)} tok · Cache hit {cache_pct}%"
+        else:
+            left_txt = f"{s['turns']}t {s['steps']}s · {tps_s}"
+            mid_txt = f"{self._fmt_tok(total_tok)} tok · {cache_pct}%"
         right_txt = f"{ctx_pct}%"
-        sf = font(px(10))
-        cy = h // 2 + 1
-        # Left zone: Session statistics
-        c.create_arc(px(8), cy - px(5), px(18), cy + px(5), start=0, extent=180, style="arc", outline="#9aa0a6", width=1.4, tags="st-perf")
-        c.create_line(px(13), cy, px(16), cy - px(3), fill="#9aa0a6", width=1.4, tags="st-perf")
-        t1 = c.create_text(px(22), cy, anchor="w", text=left_txt, fill="#b8b8b8", font=sf, tags="st-perf")
-        # Middle zone: Token usage
-        mx = max(c.bbox(t1)[2] + px(12), w // 2 - px(38))
-        c.create_oval(mx, cy - px(4), mx + px(8), cy - px(1), outline="#9aa0a6", width=1.1, tags="st-tok")
-        c.create_arc(mx, cy - px(1), mx + px(8), cy + px(3), start=180, extent=180, style="arc", outline="#9aa0a6", width=1.1, tags="st-tok")
-        c.create_text(mx + px(12), cy, anchor="w", text=mid_txt, fill="#b8b8b8", font=sf, tags="st-tok")
-        # Right zone: Context ring + %
-        rx = w - px(8)
-        t3 = c.create_text(rx, cy, anchor="e", text=right_txt, fill="#b8b8b8", font=sf, tags="st-ctx")
-        ring_r = px(5)
-        ring_cx = c.bbox(t3)[0] - px(8)
-        c.create_oval(ring_cx - ring_r, cy - ring_r, ring_cx + ring_r, cy + ring_r, outline="#4a4a4a", width=max(1.5, u * 1.8), tags="st-ctx")
-        if ctx_pct > 0:
-            ring_col = "#7ec3ff" if ctx_pct < 70 else "#f6c177" if ctx_pct < 90 else "#ff8a8a"
-            c.create_arc(ring_cx - ring_r, cy - ring_r, ring_cx + ring_r, cy + ring_r,
-                         start=90, extent=-max(6, round(3.6 * ctx_pct)), style="arc", outline=ring_col, width=max(1.8, u * 2.0), tags="st-ctx")
-        # Invisible hit rects for smooth hover
-        b1, b3 = c.bbox("st-perf"), c.bbox("st-ctx")
-        c.create_rectangle(0, 0, (b1[2] if b1 else w // 3) + px(6), h, fill="", outline="", tags="st-perf")
-        c.create_rectangle((b1[2] if b1 else w // 3) + px(6), 0, (b3[0] if b3 else w - px(54)) - px(6), h, fill="", outline="", tags="st-tok")
-        c.create_rectangle((b3[0] if b3 else w - px(54)) - px(6), 0, w, h, fill="", outline="", tags="st-ctx")
-        for tag, kind in (("st-perf", "perf"), ("st-tok", "tok"), ("st-ctx", "ctx")):
-            c.tag_bind(tag, "<Enter>", lambda e, k=kind: self._show_stats_pop(k, e.x_root, e.y_root))
-            c.tag_bind(tag, "<Leave>", lambda _e: self._hide_stats_pop())
+
+        ph = px(22)
+        py0 = (h - ph) // 2 + 1
+        cy = py0 + ph // 2
+        pad_x = px(7)
+        icon_w = px(14)
+
+        w_left = pad_x + icon_w + sf.measure(left_txt) + pad_x
+        w_mid = pad_x + icon_w + sf.measure(mid_txt) + pad_x
+        w_right = pad_x + icon_w + sf.measure(right_txt) + pad_x
+
+        # Fallback to ultra-compact labels if card is very narrow
+        if w_left + w_mid + w_right + px(16) > w and wide_mode:
+            left_txt = f"{s['turns']}t {s['steps']}s · {tps_s}"
+            mid_txt = f"{self._fmt_tok(total_tok)} tok · {cache_pct}%"
+            w_left = pad_x + icon_w + sf.measure(left_txt) + pad_x
+            w_mid = pad_x + icon_w + sf.measure(mid_txt) + pad_x
+
+        x_left = px(4)
+        x_right = w - px(4) - w_right
+        avail_mid_l = x_left + w_left + px(4)
+        avail_mid_r = x_right - px(4)
+        x_mid = max(avail_mid_l, min((w - w_mid) // 2, avail_mid_r - w_mid))
+
+        def draw_pill(kind: str, x0: int, pw_p: int, text: str) -> None:
+            pinned = self._stats_pinned == kind
+            hovered = self._stats_hover == kind
+            active = self._stats_open == kind
+            if pinned:
+                fill, outline, fg, ic = "#435466", "#84bdf4", "#ffffff", "#b8dcff"
+            elif hovered or active:
+                fill, outline, fg, ic = "#66666a", "#7f7f85", "#ffffff", "#e5e7eb"
+            else:
+                fill, outline, fg, ic = "#4d4d50", "", "#d4d4d8", "#b4b4bc"
+            img = self._pill_plate(pw_p, ph, px(7), fill, outline, BG)
+            self._stats_art.append(img)
+            c.create_image(x0, py0, anchor="nw", image=img, tags=f"st-{kind}")
+            icx = x0 + pad_x + px(4)
+            if kind == "perf":
+                self._draw_gauge_icon(c, icx, cy + 1, px(4.5), ic, tags=f"st-{kind}")
+            elif kind == "tok":
+                self._draw_stack_icon(c, icx, cy, px(4.2), ic, tags=f"st-{kind}")
+            else:
+                self._draw_ring_icon(c, icx, cy, px(4.5), ctx_pct, track="#6d6d73" if not pinned else "#5c748c", tags=f"st-{kind}")
+            c.create_text(x0 + pad_x + icon_w, cy, anchor="w", text=text, fill=fg, font=sf, tags=f"st-{kind}")
+            self._stats_pills[kind] = (x0, py0, x0 + pw_p, py0 + ph)
+
+        draw_pill("perf", x_left, w_left, left_txt)
+        if x_mid + w_mid <= x_right - px(2):
+            draw_pill("tok", x_mid, w_mid, mid_txt)
+        draw_pill("ctx", x_right, w_right, right_txt)
+        c.configure(cursor="hand2" if self._stats_hover else "")
+
+    def _stats_pill_at(self, x: int, y: int) -> str:
+        for kind, (x0, y0, x1, y1) in self._stats_pills.items():
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return kind
+        return ""
+
+    def _cancel_stats_timers(self) -> None:
+        for attr in ("_stats_open_job", "_stats_close_job"):
+            job = getattr(self, attr, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except tk.TclError:
+                    pass
+                setattr(self, attr, None)
+
+    def _stats_motion(self, event) -> None:
+        hit = self._stats_pill_at(event.x, event.y)
+        if hit == self._stats_hover:
+            return
+        self._stats_hover = hit
+        self._draw_stats_bar()
+        if hit:
+            if self._stats_close_job is not None:
+                try:
+                    self.root.after_cancel(self._stats_close_job)
+                except tk.TclError:
+                    pass
+                self._stats_close_job = None
+            if self._stats_pinned:
+                return
+            if self._stats_open_job is not None:
+                try:
+                    self.root.after_cancel(self._stats_open_job)
+                except tk.TclError:
+                    pass
+                self._stats_open_job = None
+            if self._stats_open:
+                if self._stats_open != hit:
+                    self._show_stats_pop(hit)
+            else:
+                self._stats_open_job = self.root.after(135, lambda k=hit: self._stats_hover == k and not self._stats_pinned and self._show_stats_pop(k))
+        else:
+            if self._stats_open_job is not None:
+                try:
+                    self.root.after_cancel(self._stats_open_job)
+                except tk.TclError:
+                    pass
+                self._stats_open_job = None
+            if not self._stats_pinned and self._stats_open:
+                self._schedule_stats_close()
+
+    def _stats_leave(self, _event=None) -> None:
+        if self._stats_hover:
+            self._stats_hover = ""
+            self._draw_stats_bar()
+        if self._stats_open_job is not None:
+            try:
+                self.root.after_cancel(self._stats_open_job)
+            except tk.TclError:
+                pass
+            self._stats_open_job = None
+        if not self._stats_pinned and self._stats_open:
+            self._schedule_stats_close()
+
+    def _stats_click(self, event) -> None:
+        hit = self._stats_pill_at(event.x, event.y)
+        self._cancel_stats_timers()
+        if not hit:
+            self._unpin_stats_pop()
+            return
+        if self._stats_pinned == hit:
+            self._stats_pinned = ""
+            self._hide_stats_pop()
+        else:
+            self._stats_pinned = hit
+            self._show_stats_pop(hit)
+        self._draw_stats_bar()
+
+    def _schedule_stats_close(self) -> None:
+        if self._stats_close_job is not None:
+            try:
+                self.root.after_cancel(self._stats_close_job)
+            except tk.TclError:
+                pass
+        self._stats_close_job = self.root.after(200, self._maybe_close_stats_pop)
+
+    def _maybe_close_stats_pop(self) -> None:
+        self._stats_close_job = None
+        if not self._stats_hover and not self._stats_in_pop and not self._stats_pinned:
+            self._hide_stats_pop()
+
+    def _unpin_stats_pop(self) -> None:
+        was = bool(self._stats_pinned or self._stats_open)
+        self._stats_pinned = ""
+        self._hide_stats_pop()
+        if was and self._stats_visible():
+            self._draw_stats_bar()
 
     def _hide_stats_pop(self) -> None:
-        self._stats_hover = ""
+        self._cancel_stats_timers()
+        self._stats_open = ""
+        self._stats_in_pop = False
         if self._stats_pop is not None:
             try:
                 self._stats_pop.destroy()
             except tk.TclError:
                 pass
             self._stats_pop = None
+        self._stats_pop_art = []
+        if self._stats_visible():
+            self._draw_stats_bar()
 
-    def _show_stats_pop(self, kind: str, rx: int, ry: int) -> None:
-        if self._stats_hover == kind and self._stats_pop is not None:
+    def _reposition_stats_pop(self) -> None:
+        win = self._stats_pop
+        kind = self._stats_open
+        if win is None or not kind:
             return
-        self._hide_stats_pop()
-        self._stats_hover = kind
+        try:
+            win.update_idletasks()
+            pw, ph = win.winfo_reqwidth(), win.winfo_reqheight()
+            u = self.unit
+            px = lambda n: round(n * u)
+            screen = desktop.monitor_rect(self.card_left + self.card_wide // 2, self.card_top + self.card_high // 2)
+            bar_x = self.stats_bar.winfo_rootx()
+            pill = self._stats_pills.get("tok")
+            mid_cx = bar_x + ((pill[0] + pill[2]) // 2) if pill else (self.card_left + self.card_wide // 2)
+            px_x, px_y, _ = self._place_stats_pop(
+                kind, pw, ph, self.card_left, self.card_top, self.card_wide, self.card_high, self.stats_high, mid_cx, screen, gap=px(7)
+            )
+            win.geometry(f"+{px_x}+{px_y}")
+        except tk.TclError:
+            pass
+
+    def _show_stats_pop(self, kind: str) -> None:
+        self._cancel_stats_timers()
+        if self._stats_pop is not None:
+            try:
+                self._stats_pop.destroy()
+            except tk.TclError:
+                pass
+            self._stats_pop = None
+        self._stats_open = kind
+        self._stats_in_pop = False
+        self._stats_pop_art = []
         s = self.stats
         u = self.unit
         px = lambda n: round(n * u)
+
+        SURFACE, BORDER, DIVIDER = "#242426", "#404044", "#36363a"
+        MUTED, WHITE = "#9ca3af", "#f3f4f6"
+
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#202124")
-        box = tk.Frame(win, bg="#202124", highlightbackground="#4a4d52", highlightthickness=1, padx=px(10), pady=px(8))
-        box.pack()
-        hdr_f, lbl_f, val_f = font(px(11), True), font(px(10)), font(px(10), True)
+        win.configure(bg=SURFACE)
 
-        def row(k: str, v: str, col: str = "#e8eaed"):
-            f = tk.Frame(box, bg="#202124")
-            f.pack(fill="x", pady=px(1))
-            tk.Label(f, text=k, bg="#202124", fg="#9aa0a6", font=lbl_f, anchor="w").pack(side="left", padx=(0, px(16)))
-            tk.Label(f, text=v, bg="#202124", fg=col, font=val_f, anchor="e").pack(side="right")
+        hdr_f = tkfont.Font(root=self.root, font=font(px(12), True))
+        lbl_f = tkfont.Font(root=self.root, font=font(px(11)))
+        val_f = tkfont.Font(root=self.root, font=font(px(11), True))
+        pad = px(15)
+        card_w = px(296) if kind == "perf" else px(276) if kind == "tok" else px(292)
 
+        rows_data: list[tuple[str, str, str]] = []  # (label, value, swatch_hex_or_empty)
         if kind == "perf":
-            tk.Label(box, text="Session statistics", bg="#202124", fg="#ffffff", font=hdr_f, anchor="w").pack(fill="x", pady=(0, px(4)))
             llm_s = s["llm_ms"] / 1000.0
             avg_ttft = (s["ttft_sum"] / s["ttft_n"] / 1000.0) if s["ttft_n"] else 0.0
             tps = (s["tokens_out"] / llm_s) if llm_s > 0.05 and s["tokens_out"] > 0 else 0.0
-            row("Turns / steps", f"{s['turns']} turns · {s['steps']} steps")
-            row("LLM time", f"{llm_s:.1f}s")
-            row("Avg TTFT", f"{avg_ttft:.2f}s" if s["ttft_n"] else "--")
-            row("Speed", f"{round(tps)} tok/s" if tps else "--")
+            rows_data = [
+                ("LLM time", f"{llm_s:.1f}s", ""),
+                ("Avg time to first token (TTFT)", f"{avg_ttft:.1f}s" if s["ttft_n"] else "--", ""),
+                ("Tokens per second (TPS)", f"{round(tps)} tok/s" if tps else "--", ""),
+            ]
+            card_h = pad + px(22) + px(11) + len(rows_data) * px(24) + pad - px(2)
         elif kind == "tok":
-            tk.Label(box, text="Token usage", bg="#202124", fg="#ffffff", font=hdr_f, anchor="w").pack(fill="x", pady=(0, px(4)))
             uncached = max(0, s["tokens_in"] - s["tokens_cached"])
             hit = round(100 * s["tokens_cached"] / s["tokens_in"]) if s["tokens_in"] else 0
-            row("Cache hit", f"{hit}%", "#8be9fd" if hit >= 30 else "#e8eaed")
-            row("Uncached input", self._fmt_tok(uncached))
-            row("Cached input", self._fmt_tok(s["tokens_cached"]))
-            row("Output", self._fmt_tok(s["tokens_out"]))
-            row("Total", self._fmt_tok(s["tokens_in"] + s["tokens_out"]))
+            rows_data = [
+                ("Cache hit", f"{hit}%", ""),
+                ("Uncached input", f"{uncached:,} tok", ""),
+                ("Cached input", f"{s['tokens_cached']:,} tok", ""),
+                ("Output", f"{s['tokens_out']:,} tok", ""),
+            ]
+            card_h = pad + px(22) + px(11) + len(rows_data) * px(24) + pad - px(2)
         else:
-            tk.Label(box, text="Context used", bg="#202124", fg="#ffffff", font=hdr_f, anchor="w").pack(fill="x", pady=(0, px(4)))
+            rows_data = [
+                ("System prompt", f"~{self._fmt_tok(s['sys_tok'])}" if s["sys_tok"] else "0", "#9ca3af"),
+                ("Screen & controls", f"~{self._fmt_tok(s['screen_tok'])}" if s["screen_tok"] else "0", "#a78bfa"),
+                ("Chat & memory", f"~{self._fmt_tok(s['chat_tok'])}" if s["chat_tok"] else "0", "#3b82f6"),
+            ]
+            card_h = pad + px(22) + px(16) + px(12) + len(rows_data) * px(24) + pad - px(2)
+
+        c = tk.Canvas(win, width=card_w, height=card_h, bg=SURFACE, highlightthickness=0, bd=0)
+        c.pack()
+        # Crisp subtle 1px border fallback (Win11 DWM also adds hardware rounded border + shadow)
+        c.create_rectangle(0, 0, card_w - 1, card_h - 1, outline=BORDER, width=1)
+
+        y = pad
+        if kind == "perf":
+            self._draw_gauge_icon(c, pad + px(6), y + px(10), px(5.5), WHITE)
+            c.create_text(pad + px(18), y + px(9), anchor="w", text="Session statistics", fill=WHITE, font=hdr_f)
+            c.create_text(card_w - pad, y + px(9), anchor="e", text=f"{s['turns']} turns {s['steps']} steps", fill=WHITE, font=hdr_f)
+            y += px(24)
+            c.create_line(pad, y, card_w - pad, y, fill=DIVIDER)
+            y += px(10)
+        elif kind == "tok":
+            total_tok = s["tokens_in"] + s["tokens_out"]
+            self._draw_stack_icon(c, pad + px(6), y + px(9), px(5.0), WHITE)
+            c.create_text(pad + px(18), y + px(9), anchor="w", text="Token usage", fill=WHITE, font=hdr_f)
+            c.create_text(card_w - pad, y + px(9), anchor="e", text=f"{total_tok:,} tok", fill=WHITE, font=hdr_f)
+            y += px(24)
+            c.create_line(pad, y, card_w - pad, y, fill=DIVIDER)
+            y += px(10)
+        else:
             pct = min(100, round(100 * s["last_in"] / s["ctx_max"])) if s["ctx_max"] else 0
-            tk.Label(box, text=f"{self._fmt_tok(s['last_in'])} / {self._fmt_tok(s['ctx_max'])} tokens ({pct}%)",
-                     bg="#202124", fg="#d2d6dc", font=lbl_f, anchor="w").pack(fill="x", pady=(0, px(5)))
-            bw = px(200)
-            bar = tk.Canvas(box, width=bw, height=px(7), bg="#35373b", highlightthickness=0, bd=0)
-            bar.pack(fill="x", pady=(0, px(6)))
-            x0 = 0
-            for val, col in ((s["sys_tok"], "#82b1ff"), (s["screen_tok"], "#f6c177"), (s["chat_tok"], "#81c995")):
-                seg = round(bw * val / s["ctx_max"]) if s["ctx_max"] else 0
-                if seg > 0:
-                    bar.create_rectangle(x0, 0, min(bw, x0 + seg), px(7), fill=col, outline="")
-                    x0 += seg
-            row("System prompt", self._fmt_tok(s["sys_tok"]), "#82b1ff")
-            row("Screen & controls", self._fmt_tok(s["screen_tok"]), "#f6c177")
-            row("Chat & memory", self._fmt_tok(s["chat_tok"]), "#81c995")
-        win.update_idletasks()
-        pw, ph = win.winfo_reqwidth(), win.winfo_reqheight()
-        screen = desktop.monitor_rect(rx, ry)
-        px_x = min(max(rx - pw // 2, screen[0] + px(6)), max(screen[0] + px(6), screen[2] - pw - px(6)))
-        bar_y = self.stats_bar.winfo_rooty()
-        px_y = bar_y - ph - px(6)
-        if px_y < screen[1] + px(6):
-            px_y = bar_y + self.stats_high + px(6)
-        win.geometry(f"+{px_x}+{px_y}")
+            pct_txt = f"{pct}%"
+            c.create_text(pad, y + px(9), anchor="w", text=pct_txt, fill=WHITE, font=hdr_f)
+            c.create_text(pad + hdr_f.measure(pct_txt) + px(5), y + px(9), anchor="w", text="of context used", fill=MUTED, font=lbl_f)
+            c.create_text(card_w - pad, y + px(9), anchor="e",
+                          text=f"~{self._fmt_tok(s['last_in'])} / {self._fmt_tok(s['ctx_max'])}", fill=WHITE, font=hdr_f)
+            y += px(24)
+            # Slim 5px rounded multi-segment progress bar
+            bw, bh = card_w - 2 * pad, max(4, px(5))
+            track_img = self._pill_plate(bw, bh, bh / 2, "#3a3a3e", "", SURFACE)
+            self._stats_pop_art.append(track_img)
+            c.create_image(pad, y, anchor="nw", image=track_img)
+            x0 = pad
+            for val, col in ((s["sys_tok"], "#9ca3af"), (s["screen_tok"], "#a78bfa"), (s["chat_tok"], "#3b82f6")):
+                if val > 0 and s["ctx_max"] > 0:
+                    seg = max(px(3), round(bw * val / s["ctx_max"]))
+                    seg = min(seg, pad + bw - x0)
+                    if seg > 0:
+                        seg_img = self._pill_plate(seg, bh, bh / 2, col, "", "#3a3a3e")
+                        self._stats_pop_art.append(seg_img)
+                        c.create_image(x0, y, anchor="nw", image=seg_img)
+                        x0 += seg
+            y += bh + px(12)
+
+        for label, value, swatch in rows_data:
+            ry = y + px(10)
+            lx = pad
+            if swatch:
+                sw = px(8)
+                sw_img = self._pill_plate(sw, sw, px(2), swatch, "", SURFACE)
+                self._stats_pop_art.append(sw_img)
+                c.create_image(pad, ry - sw // 2, anchor="nw", image=sw_img)
+                lx = pad + sw + px(8)
+            c.create_text(lx, ry, anchor="w", text=label, fill=MUTED, font=lbl_f)
+            c.create_text(card_w - pad, ry, anchor="e", text=value, fill=WHITE, font=val_f)
+            y += px(24)
+
+        def on_pop_enter(_e):
+            self._stats_in_pop = True
+            if self._stats_close_job is not None:
+                try:
+                    self.root.after_cancel(self._stats_close_job)
+                except tk.TclError:
+                    pass
+                self._stats_close_job = None
+
+        def on_pop_leave(_e):
+            self._stats_in_pop = False
+            if not self._stats_pinned:
+                self._schedule_stats_close()
+
+        win.bind("<Enter>", on_pop_enter)
+        win.bind("<Leave>", on_pop_leave)
+        win.bind("<Escape>", lambda _e: self._unpin_stats_pop())
+
         self._stats_pop = win
+        self._reposition_stats_pop()
+        win.update_idletasks()
+        if not MAC and hasattr(desktop, "round_popup"):
+            try:
+                desktop.round_popup(desktop.handle(win), 0x404044, px(12))
+            except Exception:
+                pass
+        if self._stats_visible():
+            self._draw_stats_bar()
 
     def toggle_show_stats(self) -> None:
         self.show_stats = not self.show_stats
