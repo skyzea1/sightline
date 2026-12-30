@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
@@ -87,15 +89,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $notes = @(
-            "## ZeroDive Standalone Windows App ($tag)",
-            "",
-            "- **No Python installation required** - everything is bundled inside ZeroDive.exe.",
-            "- **Integrated GUI Settings** - opens automatically on first launch (or click the gear icon / right-click the bar) to configure your AI provider, API key, custom OpenAI endpoint + key, transcription, vision mode, prompt size, memory, and system keys without editing .env.",
-            "- Settings, logs, and downloaded local speech/voice models are saved automatically under %LOCALAPPDATA%\ZeroDive."
-          ) -join "`n"
+          $prev = (git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
+          $commits = if ($prev) {
+            git log "$prev..HEAD" --pretty=format:"- %s (%h)"
+          } else {
+            git log -n 10 --pretty=format:"- %s (%h)"
+          }
+          $changelog = if ($commits) { ($commits -join "`n") } else { "- Maintenance build" }
+          $compare = if ($prev) { "`n`n**Full Changelog:** https://github.com/${{ github.repository }}/compare/$prev...$tag" } else { "" }
+          $notes = "## What's Changed in $tag`n`n$changelog$compare`n`n---`n*Standalone Windows app - no Python required. Settings are stored in ``%LOCALAPPDATA%\ZeroDive``.*"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --notes $notes
             gh release upload $tag dist/ZeroDive.exe dist/SHA256SUMS.txt --clobber
           } else {
             gh release create $tag dist/ZeroDive.exe dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Standalone)" --notes $notes
