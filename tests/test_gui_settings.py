@@ -1197,3 +1197,79 @@ def test_v206_silent_updater_onedir_and_fast_startup(tmp_path, monkeypatch):
     main_src = Path("sightline/__main__.py").read_text(encoding="utf-8")
     top_main = main_src.split("def doctor")[0]
     assert "from .eyes import" not in top_main and "from .hands import" not in top_main
+
+
+def test_v207_bg_scroll_drag_open_wait_and_glow(monkeypatch):
+    """Verify v2.0.7: background scroll top/bottom, RangeValuePattern slider & bg drag, open args, numeric wait, and Window Glow."""
+    import time
+    from types import SimpleNamespace
+    from sightline import bg_win, models, runner
+    from sightline.eyes import Control, Scene
+    from sightline.script import parse
+
+    # 1. split_launch_command handles CLI flags + URLs + quoted paths
+    prog, args = runner.split_launch_command('chrome --guest https://www.youtube.com')
+    assert prog == "chrome" and args == ["--guest", "https://www.youtube.com"]
+    prog2, args2 = runner.split_launch_command('"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --guest')
+    assert prog2.endswith("chrome.exe") and args2 == ["--guest"]
+
+    # 2. Fake background runner environment in Dual cursor (Strict) mode
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "dual")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_WINDOW_GLOW", "1")
+    win = SimpleNamespace(hwnd=5555, title="YouTube - Google Chrome", cls="Chrome_WidgetWin_1", pid=99, exe="chrome.exe", rect=(0, 0, 1280, 800))
+    slider = Control(id=64, role="slider", name="Volume", rect=(100, 700, 200, 720), key=(64,), hwnd=5555)
+    scene = Scene(window=win, controls=[slider], panes=[])
+
+    range_calls, edge_calls, drag_calls, glow_calls = [], [], [], []
+    class _FakeEyes:
+        def scene(self, timeout=0.6, hwnd=0): return scene
+        def set_range(self, c, frac):
+            range_calls.append((c.id, round(frac, 2)))
+            return True
+    class _FakeHands:
+        sent = 0
+        meddled = True   # user is actively using physical mouse/keyboard!
+        taken = True
+        target_hwnd = 0
+        on_type = None
+        def check(self): pass
+        def give_way(self): raise AssertionError("Must not yield/pause in Strict dual cursor mode")
+        def regain(self): raise AssertionError("Must not regain physical cursor in Strict dual cursor mode")
+        def sleep(self, s): time.sleep(s)
+        def drag(self, *a, **k): raise AssertionError("Must not steal real mouse for drag in Strict mode")
+    class _FakeOverlay:
+        def ghost(self, *a, **k): pass
+        def glow(self, hwnd): glow_calls.append(hwnd)
+        def ghost_done(self): glow_calls.append(0)
+
+    monkeypatch.setattr(runner.desktop, "exists", lambda h: h == 5555)
+    monkeypatch.setattr(runner.desktop, "foreground", lambda: 9999)  # DIFFERENT app in foreground!
+    monkeypatch.setattr(runner.desktop, "pid_of", lambda h: 777 if h == 9999 else 99)
+    monkeypatch.setattr(bg_win, "post_scroll_edge", lambda h, x, y, edge: (edge_calls.append((h, edge)) or True))
+    monkeypatch.setattr(bg_win, "post_drag", lambda h, x1, y1, x2, y2, **k: (drag_calls.append((h, x1, y1, x2, y2)) or True))
+
+    r = runner.Runner(_FakeEyes(), _FakeHands(), overlay=_FakeOverlay())
+    r.pinned_hwnd = 5555
+    assert 5555 in glow_calls
+
+    # 3. scroll top runs in background even when another window (9999) is in front
+    res_top = r.run(parse("scroll top"))
+    assert res_top.status == "ok" and edge_calls == [(5555, "top")]
+
+    # 4. drag on a slider uses UIA RangeValuePattern directly in background without touching real mouse
+    r.view = SimpleNamespace(to_screen=lambda x, y: (x, y))
+    res_slider = r.run(parse("drag #64 -> 150,710"))
+    assert res_slider.status == "ok" and range_calls == [(64, 0.5)]
+
+    # 5. general drag uses background PostMessageW drag without stealing physical mouse
+    res_drag = r.run(parse("drag 300,300 -> 500,300"))
+    assert res_drag.status == "ok" and drag_calls == [(5555, 300, 300, 500, 300)]
+
+    # 6. numeric wait actually waits the requested duration
+    t0 = time.perf_counter()
+    res_wait = r.run(parse("wait 150ms"))
+    assert res_wait.status == "ok" and (time.perf_counter() - t0) >= 0.12
+
+    # 7. clear_pin turns off window glow
+    r.clear_pin()
+    assert glow_calls[-1] == 0

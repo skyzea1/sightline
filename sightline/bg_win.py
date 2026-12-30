@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import time
 from ctypes import wintypes
 
 import numpy as np
@@ -22,6 +23,7 @@ WM_RBUTTONDOWN = 0x0204
 WM_RBUTTONUP = 0x0205
 WM_MBUTTONDOWN = 0x0207
 WM_MBUTTONUP = 0x0208
+WM_VSCROLL = 0x0115
 WM_MOUSEWHEEL = 0x020A
 WM_MOUSEHWHEEL = 0x020E
 WM_KEYDOWN = 0x0100
@@ -29,11 +31,16 @@ WM_KEYUP = 0x0101
 WM_CHAR = 0x0102
 WM_UNICHAR = 0x0109
 
+SB_TOP = 6
+SB_BOTTOM = 7
+
 MK_LBUTTON = 0x0001
 MK_RBUTTON = 0x0002
 MK_MBUTTON = 0x0010
 VK_RETURN = 0x0D
 VK_TAB = 0x09
+VK_END = 0x23
+VK_HOME = 0x24
 
 
 def makelparam(x: int, y: int) -> int:
@@ -183,6 +190,7 @@ if sys.platform == "win32":
         target, cx, cy = resolve_child_target(root_hwnd, screen_x, screen_y)
         lp = makelparam(cx, cy)
         _user32.PostMessageW(target, WM_MOUSEMOVE, 0, lp)
+        time.sleep(0.025)  # brief hover wake-up for hover-only video/web controls (e.g. YouTube)
         if button == "right":
             down, up, mk = WM_RBUTTONDOWN, WM_RBUTTONUP, MK_RBUTTON
         elif button == "middle":
@@ -239,6 +247,47 @@ if sys.platform == "win32":
                 else:
                     ok &= bool(_user32.PostMessageW(target, WM_UNICHAR, code, 0))
         return ok
+    def post_hover(root_hwnd: int, screen_x: int, screen_y: int) -> bool:
+        """Send a background WM_MOUSEMOVE hover wake-up without moving the real cursor."""
+        if not root_hwnd or is_minimized(root_hwnd):
+            return False
+        target, cx, cy = resolve_child_target(root_hwnd, screen_x, screen_y)
+        return bool(_user32.PostMessageW(target, WM_MOUSEMOVE, 0, makelparam(cx, cy)))
+
+    def post_scroll_edge(root_hwnd: int, screen_x: int, screen_y: int, edge: str = "top") -> bool:
+        """Scroll a background window to top or bottom via WM_VSCROLL + large wheel + VK_HOME/END (zero focus steal)."""
+        if not root_hwnd or is_minimized(root_hwnd):
+            return False
+        target, cx, cy = resolve_child_target(root_hwnd, screen_x, screen_y)
+        to_top = edge != "bottom"
+        ok = bool(_user32.PostMessageW(target, WM_VSCROLL, SB_TOP if to_top else SB_BOTTOM, 0))
+        wheel_steps = 24 if to_top else -24
+        ok |= post_scroll(root_hwnd, screen_x, screen_y, 0, wheel_steps)
+        vk = VK_HOME if to_top else VK_END
+        _user32.PostMessageW(target, WM_KEYDOWN, vk, 0)
+        _user32.PostMessageW(target, WM_KEYUP, vk, 0)
+        return ok
+
+    def post_drag(root_hwnd: int, x1: int, y1: int, x2: int, y2: int, steps: int = 8) -> bool:
+        """Interpolated background drag via PostMessageW (zero SetCursorPos, zero SetForegroundWindow)."""
+        if not root_hwnd or is_minimized(root_hwnd):
+            return False
+        target, cx1, cy1 = resolve_child_target(root_hwnd, x1, y1)
+        pt2 = wintypes.POINT(int(x2), int(y2))
+        if not _user32.ScreenToClient(target, ctypes.byref(pt2)):
+            return False
+        cx2, cy2 = int(pt2.x), int(pt2.y)
+        n = max(2, steps)
+        ok = bool(_user32.PostMessageW(target, WM_MOUSEMOVE, 0, makelparam(cx1, cy1)))
+        time.sleep(0.02)
+        ok &= bool(_user32.PostMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, makelparam(cx1, cy1)))
+        for i in range(1, n + 1):
+            ix = round(cx1 + (cx2 - cx1) * i / n)
+            iy = round(cy1 + (cy2 - cy1) * i / n)
+            ok &= bool(_user32.PostMessageW(target, WM_MOUSEMOVE, MK_LBUTTON, makelparam(ix, iy)))
+            time.sleep(0.012)
+        ok &= bool(_user32.PostMessageW(target, WM_LBUTTONUP, 0, makelparam(cx2, cy2)))
+        return ok
 else:
     def is_minimized(hwnd: int) -> bool:
         return False
@@ -259,4 +308,13 @@ else:
         return False
 
     def post_type(root_hwnd: int, text: str, screen_x: int | None = None, screen_y: int | None = None) -> bool:
+        return False
+
+    def post_hover(root_hwnd: int, screen_x: int, screen_y: int) -> bool:
+        return False
+
+    def post_scroll_edge(root_hwnd: int, screen_x: int, screen_y: int, edge: str = "top") -> bool:
+        return False
+
+    def post_drag(root_hwnd: int, x1: int, y1: int, x2: int, y2: int, steps: int = 8) -> bool:
         return False

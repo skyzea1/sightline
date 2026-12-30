@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
@@ -28,6 +31,59 @@ from . import webosu
 
 
 STEAM_PAGE = re.compile(r"^steam://(?:(?:open|nav)/[\w/-]+|store/\d+|openurl/https://store\.steampowered\.com/\S*)$", re.I)
+
+_COMMON_BROWSER_PATHS = {
+    "chrome": [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+    ],
+    "msedge": [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ],
+    "edge": [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ],
+    "brave": [
+        r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+    ],
+    "firefox": [
+        r"C:\Program Files\Mozilla Firefox\firefox.exe",
+        r"C:\Program Files (x86)\Mozilla Firefox\firefox.exe",
+    ],
+}
+
+
+def split_launch_command(what: str) -> tuple[str, list[str]]:
+    """Split a launch string like 'chrome --guest https://youtube.com' into (program, args)."""
+    text = what.strip()
+    if not text:
+        return "", []
+    try:
+        parts = shlex.split(text, posix=False)
+    except ValueError:
+        parts = text.split()
+    cleaned = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in ('"', "'") else p for p in parts]
+    return (cleaned[0], cleaned[1:]) if cleaned else ("", [])
+
+
+def _resolve_launch_exe(prog: str) -> str:
+    """Resolve an executable name or path (including common Windows browser install paths)."""
+    expanded = os.path.expandvars(os.path.expanduser(prog))
+    if os.path.isfile(expanded):
+        return expanded
+    hit = shutil.which(prog)
+    if hit:
+        return hit
+    stem = os.path.splitext(os.path.basename(prog))[0].lower()
+    for cand in _COMMON_BROWSER_PATHS.get(stem, ()):
+        cpath = os.path.expandvars(cand)
+        if os.path.isfile(cpath):
+            return cpath
+    return ""
 
 # A corner button, and what it may be called.
 _CORNER = {"minimize": ("minimize", "minimise"), "maximize": ("maximize", "maximise", "restore"), "close": ("close",)}
@@ -268,7 +324,7 @@ class Runner(Reflex):
         self._web = 0, 0.0               # the browser window that was in front last, and when
         self._command_ok = False         # the user just approved the command that Enter would run
         self._front_pid = 0              # whose window was in front after the last action
-        self.pinned_hwnd = 0             # target window pinned at task start for background multitasking
+        self._pinned_hwnd = 0            # target window pinned at task start for background multitasking
         self.pinned_tab = ""             # active browser TabItem name when pinned
         self.on_needs_focus = None       # optional callback(str) when Strict Dual Cursor hits a stubborn app
         self.watch = Watch(eyes, hands.sleep)    # notices what comes up by itself
@@ -282,6 +338,27 @@ class Runner(Reflex):
         self.missed = ""                 # a question behind the window that the model is shown
 
     # --- entry ----------------------------------------------------------------------------
+    @property
+    def pinned_hwnd(self) -> int:
+        return self._pinned_hwnd
+
+    @pinned_hwnd.setter
+    def pinned_hwnd(self, hwnd: int) -> None:
+        val = int(hwnd or 0)
+        changed = val != self._pinned_hwnd
+        self._pinned_hwnd = val
+        if changed:
+            self._update_glow(val)
+
+    def _update_glow(self, hwnd: int) -> None:
+        if not self.overlay or not hasattr(self.overlay, "glow"):
+            return
+        from .models import CONFIG
+        if hwnd and CONFIG.get("SIGHTLINE_WINDOW_GLOW", "1") != "0":
+            self.overlay.glow(hwnd)
+        else:
+            self.overlay.glow(0)
+
     def clear_pin(self) -> None:
         self.pinned_hwnd = 0
         self.pinned_tab = ""
@@ -323,9 +400,12 @@ class Runner(Reflex):
             return True
         if action.verb == "open" and re.match(r"^https?://|^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|ai|in|co|gov|edu|app|uk|me|tv)(/\S*)?$", action.text.strip(), re.I):
             return True
-        if action.verb == "scroll" and self.pinned_hwnd and desktop.exists(self.pinned_hwnd):
-            return True
-        if action.verb in ("click", "double", "right", "type"):
+        if action.verb in ("scroll", "drag", "hover"):
+            if mode == "dual":
+                return True
+            if self.pinned_hwnd and desktop.exists(self.pinned_hwnd):
+                return True
+        if action.verb in ("click", "double", "right", "doubleclick", "rightclick", "type"):
             if mode == "dual":
                 return True  # Strict Dual Cursor mode NEVER yields to physical mouse/keyboard!
             if self.pinned_hwnd and desktop.exists(self.pinned_hwnd):
@@ -1389,7 +1469,26 @@ class Runner(Reflex):
         return ""
 
     def do_hover(self, a: Action) -> Result:
-        """Only move the mouse there."""
+        """Move cursor (or send background WM_MOUSEMOVE hover wake-up in Dual/Keep mode)."""
+        from .models import CONFIG
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        if cursor_mode in ("dual", "keep") and a.target and a.target.role != "by":
+            bg = self._find_background(a.target)
+            scene_bg = bg[1] if bg else self._scene(0.8)
+            ctrl_bg = bg[0] if bg else None
+            target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
+            hx = hy = None
+            if ctrl_bg:
+                hx, hy = ctrl_bg.center
+            elif a.target.point and self.view:
+                hx, hy = self.view.to_screen(*a.target.point)
+            if target_hwnd and hx is not None and hy is not None:
+                self._ghost(ctrl_bg, hx, hy, "click")
+                if bg_win.post_hover(target_hwnd, hx, hy):
+                    where = f'{ctrl_bg.role} "{ctrl_bg.name[:50]}"' if ctrl_bg else f"{hx},{hy}"
+                    return Result("ok", f"hovered {where} in background")
+            if cursor_mode == "dual":
+                return Result("fail", "background_unavailable: Needs focus to hover (Dual cursor Strict mode prevented stealing your mouse)")
         if a.target.role == "by":
             x, y = desktop.cursor()
             dx, dy = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}[a.target.name]
@@ -1641,20 +1740,31 @@ class Runner(Reflex):
             return no
         self._last_click = None
         cursor_mode = bg_win.cursor_mode_of(CONFIG)
-        if cursor_mode in ("dual", "keep") and not a.words:
+        if cursor_mode in ("dual", "keep") and (not a.words or a.words[0] == "end"):
             scene_bg = self._scene(0.8)
             target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
             if target_hwnd and scene_bg.window:
                 l, t, r, b = scene_bg.window.rect
                 sx, sy = (l + r) // 2, (t + b) // 2
-                n = a.amount
-                dx, dy = {"up": (0, n), "down": (0, -n), "left": (-n, 0), "right": (n, 0)}[a.text]
-                if bg_win.post_scroll(target_hwnd, sx, sy, dx, dy):
-                    return Result("ok", f"scrolled {a.text} in background")
+                if a.target:
+                    bg_t = self._find_background(a.target)
+                    if bg_t and bg_t[0]:
+                        sx, sy = bg_t[0].center
+                    elif a.target.point and self.view:
+                        sx, sy = self.view.to_screen(*a.target.point)
+                if a.words and a.words[0] == "end":
+                    edge = "top" if a.text == "up" else "bottom"
+                    if bg_win.post_scroll_edge(target_hwnd, sx, sy, edge):
+                        return Result("ok", f"scrolled to {edge} in background")
+                else:
+                    n = a.amount
+                    dx, dy = {"up": (0, n), "down": (0, -n), "left": (-n, 0), "right": (n, 0)}[a.text]
+                    if bg_win.post_scroll(target_hwnd, sx, sy, dx, dy):
+                        return Result("ok", f"scrolled {a.text} in background")
             if cursor_mode == "dual":
                 if self.on_needs_focus:
                     self.on_needs_focus("Needs focus to scroll")
-                return Result("fail", "Needs focus to scroll (Dual cursor Strict mode prevented stealing your mouse)")
+                return Result("fail", "background_unavailable: Needs focus to scroll (Dual cursor Strict mode prevented stealing your mouse)")
         self._ready()
         if a.target:
             x, y, _, scene = self._place(a.target)
@@ -1815,8 +1925,49 @@ class Runner(Reflex):
             last = now
 
     def do_drag(self, a: Action) -> Result:
-        self._ready()
+        from .models import CONFIG
         self._last_click = None
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        if cursor_mode in ("dual", "keep"):
+            bg1 = self._find_background(a.target) if a.target else None
+            scene_bg = bg1[1] if bg1 else self._scene(0.8)
+            ctrl1 = bg1[0] if bg1 else None
+            target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
+            x1 = y1 = x2 = y2 = None
+            if ctrl1:
+                x1, y1 = ctrl1.center
+            elif a.target and a.target.point and self.view:
+                x1, y1 = self.view.to_screen(*a.target.point)
+            if a.target2:
+                if a.target2.point and self.view:
+                    x2, y2 = self.view.to_screen(*a.target2.point)
+                else:
+                    bg2 = self._find_background(a.target2)
+                    if bg2 and bg2[0]:
+                        x2, y2 = bg2[0].center
+            # Tier 1: Cursorless UIA RangeValuePattern for sliders (e.g. YouTube volume / seek bar)
+            if ctrl1 and ctrl1.role == "slider" and x2 is not None and y2 is not None and hasattr(self.eyes, "set_range"):
+                l, t, r, b = ctrl1.rect
+                if (r - l) >= (b - t) and (r - l) > 4:
+                    frac = max(0.0, min(1.0, (x2 - l) / float(r - l)))
+                elif (b - t) > 4:
+                    frac = max(0.0, min(1.0, (b - y2) / float(b - t)))
+                else:
+                    frac = 0.5
+                self._ghost(ctrl1, x2, y2, "click")
+                if self.eyes.set_range(ctrl1, frac):
+                    return Result("ok", f'set slider "{ctrl1.name[:40]}" to {round(frac * 100)}% in background')
+            # Tier 2: Background PostMessageW interpolated drag
+            if target_hwnd and None not in (x1, y1, x2, y2):
+                self._ghost(ctrl1, x1, y1, "click")
+                self._ghost(ctrl1, x2, y2, "click")
+                if bg_win.post_drag(target_hwnd, x1, y1, x2, y2):
+                    return Result("ok", f"dragged in background to {x2},{y2}")
+            if cursor_mode == "dual":
+                if self.on_needs_focus:
+                    self.on_needs_focus("Needs focus to drag")
+                return Result("fail", "background_unavailable: Needs focus to drag (Dual cursor Strict mode prevented stealing your mouse)")
+        self._ready()
         x1, y1, _, scene = self._place(a.target)
         place = lambda t: self._spot(t.point) if t.point and t.role != "dot" else self._place(t)[:2]
         through = [place(t) for t in a.more]
@@ -1987,8 +2138,14 @@ class Runner(Reflex):
             note = f"waited {a.amount // 1000} s." + self._come_back(mine)
             return Result("ok", note, after="picture" if hides(self.eyes.scene()) else "list", tell=note + " This is the screen now")
         if not a.text:
-            self.hands.sleep(a.amount / 1000)
-            return Result("ok", f"waited {a.amount} ms")
+            total_s = max(0.0, a.amount / 1000.0)
+            end_at = time.perf_counter() + total_s
+            while True:
+                left_s = end_at - time.perf_counter()
+                if left_s <= 0:
+                    break
+                self.hands.sleep(min(0.1, left_s))
+            return Result("ok", f"waited {total_s:.1f} s" if total_s >= 1.0 else f"waited {a.amount} ms")
         longest = min(a.amount or 8, 2 if self.hurry else 120)
         # On a screen that stands still, a word that is not there will hardly come. Better to look than to wait.
         old = {c.name for c in self.eyes.scene().controls}
@@ -2471,16 +2628,30 @@ class Runner(Reflex):
                 self._ask(f"Sightline wants to run a program\n{path}", f"the user refused to run {path}")
             desktop.open_path(path)
         else:
-            found = self.apps.find(what)
-            if not found:
-                close = ground.close_names(what, list(self.apps._apps))
-                return Result("fail", f'no installed app is called "{what}"' + (
-                    f'. Somewhat like it: {", ".join(close)}. Unless one of them is clearly meant, ask the user' if close else ""))
-            wanted = norm(found[0])
-            old = self.window_of(what) if not re.search(r"\b(?:new|another|second|fresh)\b", self.task, re.I) else None
-            if old and old.exe.lower() in BROWSERS and desktop.activate(old.hwnd, 1.5):        # with the tabs they have; starting it again would only add an empty window
-                return Result("ok", f'"{desktop.title(old.hwnd)[:60]}" is in front. It was already open')
-            desktop.open_app(found[1])
+            prog, launch_args = split_launch_command(what)
+            launched_with_args = False
+            if launch_args:
+                exe_path = _resolve_launch_exe(prog)
+                if not exe_path:
+                    found_arg = self.apps.find(prog)
+                    if found_arg and os.path.isfile(found_arg[1]):
+                        exe_path = found_arg[1]
+                if exe_path:
+                    wanted = norm(os.path.splitext(os.path.basename(exe_path))[0])
+                    subprocess.Popen([exe_path, *launch_args])
+                    launched_with_args = True
+            if not launched_with_args:
+                found = self.apps.find(what)
+                if not found:
+                    close = ground.close_names(what, list(self.apps._apps))
+                    return Result("fail", f'no installed app is called "{what}"' + (
+                        f'. Somewhat like it: {", ".join(close)}. Unless one of them is clearly meant, ask the user' if close else ""))
+                wanted = norm(found[0])
+                old = self.window_of(what) if not re.search(r"\b(?:new|another|second|fresh|guest|incognito|private)\b", self.task, re.I) else None
+                if old and old.exe.lower() in BROWSERS and desktop.activate(old.hwnd, 1.5):        # with the tabs they have; starting it again would only add an empty window
+                    self.pinned_hwnd = old.hwnd
+                    return Result("ok", f'"{desktop.title(old.hwnd)[:60]}" is in front. It was already open')
+                desktop.open_app(found[1])
 
         end = time.perf_counter() + 10
         while time.perf_counter() < end:
@@ -2507,6 +2678,7 @@ class Runner(Reflex):
                 if not title and time.perf_counter() < end:      # only a splash, and it is gone: its real window comes next
                     before.add(pick.hwnd)
                     continue
+                self.pinned_hwnd = pick.hwnd
                 return Result("ok", f'"{title[:60]}" is in front' if title else f'started "{what}", but its window is still loading. Look before the next step')
         return Result("fail", f'started "{what}", but no window appeared')
 

@@ -2,6 +2,18 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.7] - Cua-Style Background Dispatch, Bug Fixes & Pulsing Window Glow
+
+### Background Multitasking Bug Fixes
+- **Background `scroll top` / `scroll bottom` & zero foreground aborts:** Routed `scroll top` / `scroll bottom` directly to the pinned `HWND` via `PostMessageW` (`WM_VSCROLL` `SB_TOP`/`SB_BOTTOM` + wheel + `VK_HOME`/`VK_END`). Removed the fatal `"The window in front kept changing"` abort in `Dual cursor (Strict)` mode so working in another app never cancels background tasks.
+- **Cursorless Sliders (`RangeValuePattern`) & Background `drag`:** Sliders (such as YouTube volume or seek bars) now adjust directly in the background via UIA `RangeValuePattern.SetValue()`; general drags use interpolated `PostMessageW` (`WM_LBUTTONDOWN` -> `WM_MOUSEMOVE` -> `WM_LBUTTONUP`) or return clean `background_unavailable` in Strict mode instead of stealing your mouse.
+- **CLI Argument Parsing in `open`:** `open "chrome --guest https://www.youtube.com"` now splits the executable from its arguments via `shlex.split`, resolves common browsers/apps, and passes launch flags cleanly.
+- **Fixed numeric `wait <seconds>`:** Explicit numeric waits (`wait 2`, `wait 3`, `wait 4`) now actually sleep in interruptible `0.1s` chunks instead of exiting after `12ms-33ms` on moving video pages.
+- **Background Hover Wake-up (`WM_MOUSEMOVE`):** Added cursorless `do_hover` + pre-click hover wake-up for hover-only video player controls (like YouTube's Settings gear and Volume slider).
+
+### Visual Feedback
+- **Pulsing Cyan-to-Violet Window Glow Overlay:** Any window Sightline opens or controls is now framed by a sleek, click-through breathing cyan-to-violet border tracking `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`, excluded from captures via `WDA_EXCLUDEFROMCAPTURE`, with a **Glow controlled window: On / Off** toggle in Settings.
+
 ## [v2.0.6] - Fast Cold Startup & Clean GUI Updater
 
 ### Performance & Startup

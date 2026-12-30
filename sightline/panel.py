@@ -607,6 +607,9 @@ class Panel:
         ghost_lbl_on = CONFIG.get("SIGHTLINE_GHOST_LABEL", "1") != "0"
         y = self._row(c, y, "adv-ghost-label", "Ghost cursor name tag", lambda: (models.save_env("SIGHTLINE_GHOST_LABEL", "0" if ghost_lbl_on else "1"), self.advanced()), "On" if ghost_lbl_on else "Off",
                       info="Ghost cursor name tag:\nOn: Shows a small 'Sightline' badge next to the virtual ghost cursor so you can tell it apart from your real mouse.\nOff: Shows only the gliding Mirage ghost cursor without a text label.")
+        glow_on = CONFIG.get("SIGHTLINE_WINDOW_GLOW", "1") != "0"
+        y = self._row(c, y, "adv-glow", "Glow controlled window", lambda: (models.save_env("SIGHTLINE_WINDOW_GLOW", "0" if glow_on else "1"), self.advanced()), "On" if glow_on else "Off",
+                      info="Glow controlled window:\nOn: Frames the app Sightline is currently controlling with a subtle pulsing cyan-to-violet glow border (click-through and invisible to screenshots).\nOff: Hides the active window border glow.")
         y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
                       info="Session stats bar:\nOn: Shows turns, speed (tok/s), token usage, cache hit %, and context used at the bottom of the card.\nOff: Hides the bottom stats bar for a cleaner look.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),

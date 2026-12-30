@@ -87,6 +87,8 @@ class _Painter:
         self.born: dict[int, float] = {}
         self.ripple: tuple | None = None
         self.ghost: dict | None = None       # persistent gliding Mirage ghost cursor state for UIA mode
+        self.glow_hwnd: int = 0              # controlled window HWND receiving pulsing cyan-violet border glow
+        self.glow_started: float = 0.0
         self.trail: list[tuple] = []     # where Sightline moved the pointer: x, y, when
         self.shown = False
         self.moving = False              # an animation is going on
@@ -254,7 +256,27 @@ class _Painter:
                     c.stroke_round(pill_rect, accent, int(235 * alpha), 1.4 * u, rad_p)
                     c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xFFFFFF, alpha)
                 self.moving = True
-        wanted = bool(self.items or self.ripple or self.trail or self.ghost)
+        if self.glow_hwnd:
+            if not desktop.exists(self.glow_hwnd):
+                self.glow_hwnd = 0
+            elif desktop.shown(self.glow_hwnd):
+                gl, gt, gr, gb = desktop.frame_rect(self.glow_hwnd)
+                if gr - gl > 40 and gb - gt > 40:
+                    pulse = 0.55 + 0.45 * math.sin((now - self.glow_started) * 2.8)
+                    # Blend sleek cyan (#38BDF8) <-> violet (#A78BFA) along the breathing cycle
+                    mix = 0.5 + 0.5 * math.sin((now - self.glow_started) * 1.4)
+                    rr = round(0x38 + (0xA7 - 0x38) * mix)
+                    gg = round(0xBD + (0x8B - 0xBD) * mix)
+                    bb = round(0xF8 + (0xFA - 0xF8) * mix)
+                    glow_col = (rr << 16) | (gg << 8) | bb
+                    rad_g = 10.0 * u
+                    outer = (gl - round(2 * u), gt - round(2 * u), gr + round(2 * u), gb + round(2 * u))
+                    inner = (gl + round(1 * u), gt + round(1 * u), gr - round(1 * u), gb - round(1 * u))
+                    c.stroke_round(outer, glow_col, int(52 * pulse), 6.0 * u, rad_g + 2.0 * u)
+                    c.stroke_round(inner, glow_col, int(130 * pulse), 3.0 * u, rad_g)
+                    c.stroke_round(inner, 0xE0F2FE if mix < 0.5 else 0xEDE9FE, int(205 * pulse), 1.4 * u, rad_g)
+                    self.moving = True
+        wanted = bool(self.items or self.ripple or self.trail or self.ghost or self.glow_hwnd)
         if wanted or self.shown:
             c.show()
         if wanted != self.shown:
@@ -282,7 +304,12 @@ class _Painter:
             dist = math.hypot(tx - sx, ty - sy)
             glide = min(0.28, max(0.11, dist / 2400.0))
             self.ghost = dict(sx=sx, sy=sy, tx=tx, ty=ty, rect=grect, kind=gkind, label=glabel, started=now, glide=glide, fade_at=0.0)
+        elif kind == "glow":
+            self.glow_hwnd = int(value or 0)
+            if self.glow_hwnd:
+                self.glow_started = time.perf_counter()
         elif kind == "ghost_done":
+            self.glow_hwnd = 0
             if self.ghost and not self.ghost["fade_at"]:
                 self.ghost["fade_at"] = time.perf_counter()
 
@@ -384,8 +411,12 @@ class Overlay:
         cy = y if y is not None else (rect[1] + rect[3]) // 2
         self._send("ghost", (cx, cy, rect, kind, label), spawn=True)
 
+    def glow(self, hwnd: int) -> None:
+        """Show a pulsing cyan-to-violet border around the window Sightline is controlling (0 clears)."""
+        self._send("glow", int(hwnd or 0), spawn=bool(hwnd))
+
     def ghost_done(self) -> None:
-        """Smoothly fade out the persistent virtual ghost cursor when a task finishes."""
+        """Smoothly fade out the persistent virtual ghost cursor and window glow when a task finishes."""
         self._send("ghost_done", None, spawn=False)
 
     def close(self) -> None:

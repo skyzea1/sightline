@@ -24,7 +24,7 @@ from .script import Action, BadLine, Target, parse, place_named, whole
 from .system import MAC, desktop
 from .pointing import is_small, points, under
 from .voice import means_stop, plain, unfinished
-from . import benchmark, brief, cache, ground, secrets, webosu
+from . import benchmark, bg_win, brief, cache, ground, secrets, webosu
 
 _INSTRUCTIONS = """You are Sightline. You operate a Windows PC for its user. You are given a task, what has been done, and the screen as a list of controls.
 Reply ONLY with actions, one per line, no other text. Each line runs as soon as you finish writing it.
@@ -1314,7 +1314,7 @@ class Agent:
             self._write(rhythm="starting", mode=action.words[0])
         try:
             if (self.live and self.model.vision and action.verb == "wait" and not action.words and not action.text
-                    and (action.raw.strip().lower() == "wait" or action.amount > 1000 and not _DELAY.search(self.task))):
+                    and action.raw.strip().lower() == "wait"):
                 # A model's guess about a future event must not put the observer to sleep.
                 self.live.wait_for_change(self.hands, 1.0)
                 elapsed = time.perf_counter() - started
@@ -1751,7 +1751,7 @@ class Agent:
                     # desktop. Never let this exemption carry over to a click.
                     answer = (action.verb in ("done", "show", "say", "read", "look", "goal", "todo", "finished") and not acted
                               and self.runner.answering)
-                    bg_ok = self.runner._can_run_cursorless(action)
+                    bg_ok = self.runner._can_run_cursorless(action) or bool(self.runner.pinned_hwnd and bg_win.cursor_mode_of(CONFIG) == "dual")
                     if not answer and check_draft and scene.taken and time.perf_counter() - scene.taken > 1 and (
                             image or scene.signature() != self.runner._scene().signature()):
                         note = "The observation may have changed during speech. Recheck the final request against this new screen."

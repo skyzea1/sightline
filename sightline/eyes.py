@@ -284,6 +284,24 @@ def _reader(conn) -> None:
                 continue
         return False
 
+    def set_range_el(hwnd: int, key: tuple, fraction: float) -> bool:
+        """Set a slider/range control value directly in the background via UIA RangeValuePattern (10003)."""
+        target = _resolve_el(hwnd, key)
+        if target is None:
+            return False
+        try:
+            pat = target.GetCurrentPatternAs(10003, U.IUIAutomationRangeValuePattern._iid_)
+            if pat:
+                p = pat.QueryInterface(U.IUIAutomationRangeValuePattern)
+                mn, mx = float(p.CurrentMinimum), float(p.CurrentMaximum)
+                if mx > mn:
+                    val = mn + (mx - mn) * max(0.0, min(1.0, float(fraction)))
+                    p.SetValue(val)
+                    return True
+        except Exception:
+            pass
+        return False
+
     while True:
         try:
             token, hwnds, limit, _ = conn.recv()
@@ -296,6 +314,10 @@ def _reader(conn) -> None:
         if isinstance(limit, tuple) and limit and limit[0] == "set_value":
             _, shwnd, skey, stext = limit
             conn.send((token, set_value_el(shwnd, skey, stext), False, True))
+            continue
+        if isinstance(limit, tuple) and limit and limit[0] == "set_range":
+            _, rhwnd, rkey, rfrac = limit
+            conn.send((token, set_range_el(rhwnd, rkey, rfrac), False, True))
             continue
         if isinstance(limit, tuple):             # not a list of controls, but where one of them can be clicked
             conn.send((token, inside(*limit), False, True))
@@ -619,6 +641,13 @@ class Eyes:
         if MAC or not c or not c.key:
             return False
         got = self.reader.read([], 0.4, ("set_value", c.hwnd, c.key, text))
+        return bool(got and got[0])
+
+    def set_range(self, c: Control, fraction: float) -> bool:
+        """Set a slider position (0.0..1.0) in the background via UIA RangeValuePattern (no mouse drag)."""
+        if MAC or not c or not c.key:
+            return False
+        got = self.reader.read([], 0.4, ("set_range", c.hwnd, c.key, float(fraction)))
         return bool(got and got[0])
 
     def spot(self, c: Control) -> tuple[int, int] | None:

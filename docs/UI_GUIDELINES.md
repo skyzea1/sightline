@@ -39,3 +39,7 @@ Option B: Short, clear explanation anyone can understand.
 
 - Render **ONLY Sightline's stylized translucent glowing violet/cyan pointer** (never a plain white Windows arrow and never two overlapping arrows) anchored precisely at the target `(x, y)` tip so it is unmistakably distinct from the user's real white/black cursor.
 - Pair arrival with concentric glowing cyan/blue ripple rings centered at `(x, y)` and a smooth rounded dark translucent (`rgba(20, 24, 34, 0.90)` / `#141822`) pill badge with a crisp cyan/blue accent border (`#38bdf8`), toggleable via **Settings → Advanced & API settings → Ghost cursor name tag**.
+
+## 5. Controlled Window Glow Overlay
+- Whenever Sightline opens or pins a target `HWND`, frame the window's visible edge (`DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`) with a click-through, pulsing cyan (`#38BDF8`) <-> violet (`#A78BFA`) rounded glow border on the existing `WDA_EXCLUDEFROMCAPTURE` overlay canvas.
+- Automatically clear the glow when the window closes or the task ends (`ghost_done()`), and allow users to toggle it via **Settings -> Advanced & API settings -> Glow controlled window** (`SIGHTLINE_WINDOW_GLOW`).
