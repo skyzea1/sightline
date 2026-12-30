@@ -37,13 +37,16 @@ pub fn popup(
     let h = (166. * scale) as i32;
     let gap = (7. * scale) as i32;
     let x = left + (width - w) * index.clamp(0, 2) / 2;
+    let margin = (6. * scale).round() as i32;
+    let max_y = (screen.3 - h - margin).max(screen.1 + margin);
     let below = top + height + gap;
     (
-        x.max(screen.0).min((screen.2 - w).max(screen.0)),
-        if below + h <= screen.3 {
+        x.clamp(screen.0 + margin, (screen.2 - w - margin).max(screen.0 + margin)),
+        if below <= max_y {
             below
         } else {
-            (top - h - gap).max(screen.1)
+            // Keep the footer accessible when the panel has to flip.
+            (top + height - (40. * scale) as i32 - h - gap).clamp(screen.1 + margin, max_y)
         },
     )
 }
@@ -54,5 +57,7 @@ fn below_and_flip() {
     for (i, x) in [(0, 30), (1, 91), (2, 152)] {
         assert_eq!(popup(30, 40, 400, 300, i, screen, 1.), (x, 347));
     }
-    assert_eq!(popup(30, 400, 400, 300, 1, screen, 1.), (91, 227));
+    assert_eq!(popup(30, 400, 400, 300, 1, screen, 1.), (91, 487));
+    assert_eq!(popup(0, 0, 390, 590, 0, screen, 1.), (6, 597));
+    assert_eq!(popup(680, 0, 390, 590, 2, screen, 1.), (716, 597));
 }

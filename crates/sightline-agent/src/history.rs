@@ -31,7 +31,9 @@ pub struct Stats {
     pub screen_tok: u64,
     pub chat_tok: u64,
     pub ctx_max: u64,
+    #[serde(rename = "gen_tok", alias = "generated")]
     pub generated: u64,
+    #[serde(rename = "gen_ms", alias = "generation_ms")]
     pub generation_ms: f64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -205,11 +207,12 @@ mod tests {
         let mut settings = Settings::open(d.path())?;
         settings.save("GROQ_API_KEY", Some("topsecret123"))?;
         let mut chat: Chat = serde_json::from_str(
-            r#"{"id":"20260101-121200","said":[["you","hello topsecret123"]],"turns":[{"status":"done","did":["type -> ok"]}],"stats":{"steps":1,"legacy":42}}"#,
+            r#"{"id":"20260101-121200","said":[["you","hello topsecret123"]],"turns":[{"status":"done","did":["type -> ok"]}],"stats":{"steps":1,"legacy":42,"gen_tok":12,"gen_ms":500.0}}"#,
         )?;
         chat.save(d.path(), &settings)?;
         let loaded = Chat::load(&d.path().join("chats/20260101-121200.json"))?;
         assert_eq!(loaded.said[0].1, "hello [REDACTED]");
+        assert_eq!(loaded.stats.tps(), 24.);
         assert_eq!(loaded.stats.extra["legacy"], 42);
         assert!(remember(&loaded.turns).contains("Steps: type -> ok"));
         Ok(())

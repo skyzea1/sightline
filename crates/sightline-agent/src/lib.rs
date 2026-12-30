@@ -141,6 +141,9 @@ impl Agent {
         } else {
             format!("User: {}", turn.task)
         };
+        if self.desktop.pin.is_some_and(|w| !w.exists()) {
+            self.desktop.pin = None;
+        }
         if self.desktop.pin.is_none()
             && let Some(w) = sightline_win::windows()?.first()
         {
@@ -290,7 +293,7 @@ mod tests {
     struct Stop(Instant);
     impl Ui for Stop {
         fn stopped(&self) -> bool {
-            self.0.elapsed() >= Duration::from_millis(125)
+            Instant::now() >= self.0
         }
         fn status(&self, _: &str) {}
         fn say(&self, _: &str, _: &str) {}
@@ -302,8 +305,55 @@ mod tests {
     #[test]
     fn wait_honours_time_and_stop() {
         let t = Instant::now();
-        assert!(interruptible(3000, &Stop(t)).is_err());
+        assert!(interruptible(3000, &Stop(t + Duration::from_millis(125))).is_err());
         assert!(t.elapsed() >= Duration::from_millis(125) && t.elapsed() < Duration::from_secs(2));
+    }
+    // Two complete streamed responses with a real agent, history and settings.
+    // This test only sends observations over loopback and never injects input.
+    #[test]
+    fn multi_step_chat_roundtrip() -> Result<()> {
+        use std::io::{BufRead, BufReader, Read};
+        let dir = tempfile::tempdir()?;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut settings = Settings::open(dir.path())?;
+        settings.save("SIGHTLINE_VISION", Some("never"))?;
+        settings.save("SIGHTLINE_BASE_URL", Some(&format!("http://{}", listener.local_addr()?)))?;
+        let endpoint = sightline_net::Endpoint::from_settings(&settings, "custom:fixture")?;
+        let session = Session::new(endpoint, "auto".into())?;
+        let mut agent = Agent::new(session, Arc::new(settings), Chat::default(), "")?;
+        let server = std::thread::spawn(move || -> Result<()> {
+            for command in [r#"todo "inspect""#, r#"done "finished""#] {
+                let (mut socket, _) = listener.accept()?;
+                let mut reader = BufReader::new(&socket);
+                let mut len = 0;
+                for line in reader.by_ref().lines() {
+                    let line = line?;
+                    if line.is_empty() { break; }
+                    if let Some(size) = line.to_lowercase().strip_prefix("content-length: ") {
+                        len = size.parse()?;
+                    }
+                }
+                let mut bytes = vec![0; len];
+                reader.read_exact(&mut bytes)?;
+                let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+                assert_eq!(body["model"], "fixture");
+                assert_eq!(body["stream"], true);
+                if command.starts_with("done") {
+                    assert!(body["messages"].as_array().unwrap().len() >= 4);
+                }
+                let delta = serde_json::json!({"choices":[{"delta":{"content":command}}]});
+                let payload = format!("data: {delta}\n\ndata: [DONE]\n\n");
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{payload}", payload.len())?;
+            }
+            Ok(())
+        });
+        let ui = Stop(Instant::now() + Duration::from_secs(30));
+        agent.run("inspect", &ui, dir.path())?;
+        let saved = Chat::load(&dir.path().join("chats").join(format!("{}.json", agent.chat.id)))?;
+        assert_eq!(saved.turns[0].answer, "finished");
+        assert_eq!(saved.stats.steps, 1);
+        server.join().unwrap()?;
+        Ok(())
     }
     #[test]
     fn crash_log_redaction() -> Result<()> {

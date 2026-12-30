@@ -66,10 +66,15 @@ fn style(window: &Window, r: f32, quiet: bool) {
     }
     unsafe {
         let mut rect = windows::Win32::Foundation::RECT::default();
-        if windows::Win32::UI::WindowsAndMessaging::GetClientRect(HWND(h as _), &mut rect).is_err() {
+        if windows::Win32::UI::WindowsAndMessaging::GetClientRect(HWND(h as _), &mut rect).is_err()
+        {
             return;
         }
-        let diameter = if r == 0. { rect.bottom } else { (2. * r * window.scale_factor()).round() as i32 };
+        let diameter = if r == 0. {
+            rect.bottom
+        } else {
+            (2. * r * window.scale_factor()).round() as i32
+        };
         let region = CreateRoundRectRgn(0, 0, rect.right + 1, rect.bottom + 1, diameter, diameter);
         if SetWindowRgn(HWND(h as _), Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
@@ -156,7 +161,10 @@ impl App {
         self.bar.set_secret(sightline_secrets::is_secret_key(key));
         self.editing = Some(key.into());
         self.bar.set_prompt(match key {
-            "model" => menu::choice(&self.win).split_once(':').map_or("", |(_, id)| id).into(),
+            "model" => menu::choice(&self.win)
+                .split_once(':')
+                .map_or("", |(_, id)| id)
+                .into(),
             "instructions" => std::fs::read_to_string(self.root.join("custom_instructions.txt"))
                 .or_else(|_| std::fs::read_to_string(self.root.join("custom_prompt.txt")))
                 .unwrap_or_default()
@@ -204,8 +212,14 @@ impl App {
         let gap = (8. * scale).round() as i32;
         let y = pos.y + bar.size().height as i32 + gap;
         let available = (area.3 - y).max(pos.y - gap - area.1).max(1);
-        let desired = if self.page == "Chat" { 410. } else {
-            menu::card_height(self.rows.len(), self.card.get_heading() == "Settings", self.card.get_stats())
+        let desired = if self.page == "Chat" {
+            410.
+        } else {
+            menu::card_height(
+                self.rows.len(),
+                self.card.get_heading() == "Settings",
+                self.card.get_stats(),
+            )
         };
         let h = (desired * scale).round() as i32;
         let h = h.min(available);
@@ -221,6 +235,7 @@ impl App {
                 y
             },
         ));
+        self.reposition_popup();
     }
     fn show_card(&mut self) {
         self.opened = true;
@@ -334,7 +349,18 @@ impl App {
             }
             "back" | "escape" if self.page == "Thinking effort" => self.menu("Model"),
             "back" | "escape" if self.page == "Transcription Model" => self.menu("Transcription"),
-            "back" | "escape" if matches!(self.page.as_str(), "API keys" | "Chat memory" | "Local models" | "Mouse cursor" | "Instruction prompt") => self.menu("Advanced & API settings"),
+            "back" | "escape"
+                if matches!(
+                    self.page.as_str(),
+                    "API keys"
+                        | "Chat memory"
+                        | "Local models"
+                        | "Mouse cursor"
+                        | "Instruction prompt"
+                ) =>
+            {
+                self.menu("Advanced & API settings")
+            }
             "back" | "escape" => {
                 if matches!(self.page.as_str(), "Chat" | "Settings") {
                     self.hide_card()
@@ -414,7 +440,9 @@ impl App {
         match u {
             Update::State(s) => self.busy(&s),
             Update::Line(role, s) => {
-                if (!self.opened || self.page != "Chat") && (self.win["subtitles"] != false || role == "bad") {
+                if (!self.opened || self.page != "Chat")
+                    && (self.win["subtitles"] != false || role == "bad")
+                {
                     self.menu("Chat");
                 }
                 self.line(&role, &s);
@@ -453,7 +481,9 @@ impl App {
                 Pending::Install(u),
             ),
             Update::Progress(n) => self.card.set_progress(n),
-            Update::Catalog(generation, list) if generation == self.discovery && self.opened && self.editing.is_none() => {
+            Update::Catalog(generation, list)
+                if generation == self.discovery && self.opened && self.editing.is_none() =>
+            {
                 self.apply_catalog(list);
             }
             Update::Catalog(..) => {}

@@ -206,21 +206,35 @@ fn pump(tx: mpsc::Sender<Event>, ready: &mpsc::Sender<Result<isize>>) -> Result<
 }
 
 fn popup_flags(style: u32) -> u32 {
-    let frame = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
-        | WS_SYSMENU | WS_BORDER | WS_DLGFRAME;
+    let frame = WS_CAPTION
+        | WS_THICKFRAME
+        | WS_MINIMIZEBOX
+        | WS_MAXIMIZEBOX
+        | WS_SYSMENU
+        | WS_BORDER
+        | WS_DLGFRAME;
     (style & !frame.0) | WS_POPUP.0
 }
 
 fn tool_flags(ex: u32, no_activate: bool) -> u32 {
-    let flags = (ex | WS_EX_TOOLWINDOW.0)
-        & !(WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0;
-    if no_activate { flags | WS_EX_NOACTIVATE.0 } else { flags }
+    let flags =
+        (ex | WS_EX_TOOLWINDOW.0) & !(WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0;
+    if no_activate {
+        flags | WS_EX_NOACTIVATE.0
+    } else {
+        flags
+    }
 }
 
 // Prevent even one decorated paint between the backend's style changes and
 // the next timer tick. Windows supplies a writable STYLESTRUCT for this message.
 unsafe extern "system" fn keep_popup(
-    hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, quiet: usize,
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    quiet: usize,
 ) -> LRESULT {
     unsafe {
         if msg == WM_STYLECHANGING && lp.0 != 0 {

@@ -47,8 +47,20 @@ use sightline_net::providers::{canonical, model_title};
 use worker::{Catalog, Query};
 
 const KEY_PROVIDERS: &[&str] = &[
-    "openai", "anthropic", "fireworks", "deepseek", "openrouter", "gemini",
-    "moonshot", "groq", "mistral", "assemblyai", "speechmatics", "deepgram", "elevenlabs", "sightline",
+    "openai",
+    "anthropic",
+    "fireworks",
+    "deepseek",
+    "openrouter",
+    "gemini",
+    "moonshot",
+    "groq",
+    "mistral",
+    "assemblyai",
+    "speechmatics",
+    "deepgram",
+    "elevenlabs",
+    "sightline",
 ];
 
 const ADV: &[(&str, &str, &str)] = &[
@@ -104,15 +116,25 @@ impl App {
         let spec = choice(&self.win);
         let (p, id) = spec.split_once(':').unwrap_or((spec, ""));
         let p = canonical(p);
-        let default = PROVIDERS.iter().find(|entry| entry.id == p).map_or("", |entry| entry.model);
+        let default = PROVIDERS
+            .iter()
+            .find(|entry| entry.id == p)
+            .map_or("", |entry| entry.model);
         let fallback: &[&str] = match p {
-            "fireworks" => &["accounts/fireworks/models/llama-v3p3-70b-instruct", "accounts/fireworks/models/deepseek-v3p1"],
+            "fireworks" => &[
+                "accounts/fireworks/models/llama-v3p3-70b-instruct",
+                "accounts/fireworks/models/deepseek-v3p1",
+            ],
             "groq" => &["llama-3.3-70b-versatile", "llama-3.1-8b-instant"],
-            "openrouter" => &["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"],
+            "openrouter" => &[
+                "google/gemma-4-31b-it:free",
+                "google/gemma-4-26b-a4b-it:free",
+            ],
             _ => &[],
         };
         for name in [id, default].into_iter().chain(fallback.iter().copied()) {
-            if !name.is_empty() && !self.models.iter().any(|m| m.id == name)
+            if !name.is_empty()
+                && !self.models.iter().any(|m| m.id == name)
                 && let Some(m) = sightline_net::Model::from_row(p, &json!({"id":name}))
             {
                 self.models.push(m);
@@ -124,13 +146,21 @@ impl App {
 
     pub fn open_transcribers(&mut self) {
         if self.stt_provider.is_empty() {
-            self.stt_provider = catalog::split(catalog::ears(&self.win, &self.settings)).0.to_owned();
+            self.stt_provider = catalog::split(catalog::ears(&self.win, &self.settings))
+                .0
+                .to_owned();
         }
         let p = self.stt_provider.as_str();
-        self.transcribers = catalog::transcribers(p).iter().map(|&(id, name)| (id.into(), name.into())).collect();
+        self.transcribers = catalog::transcribers(p)
+            .iter()
+            .map(|&(id, name)| (id.into(), name.into()))
+            .collect();
         let (current, id) = catalog::split(catalog::ears(&self.win, &self.settings));
         if p == current && !self.transcribers.iter().any(|(key, _)| key == id) {
-            self.transcribers.push((id.into(), self.win["ears"]["title"].as_str().unwrap_or(id).into()));
+            self.transcribers.push((
+                id.into(),
+                self.win["ears"]["title"].as_str().unwrap_or(id).into(),
+            ));
         }
         if matches!(p, "openai" | "groq" | "openrouter" | "mistral") {
             self.discover(Query::Speech(p.to_owned()));
@@ -140,7 +170,10 @@ impl App {
 
     pub fn open_voices(&mut self) {
         if self.voices.is_empty() {
-            self.voices = VOICES.iter().map(|&(id, name, kind)| (id.into(), name.into(), kind.into())).collect();
+            self.voices = VOICES
+                .iter()
+                .map(|&(id, name, kind)| (id.into(), name.into(), kind.into()))
+                .collect();
         }
         self.discover(Query::Voices);
         self.menu("Voice");
@@ -173,7 +206,8 @@ impl App {
                 self.menu("Voice");
             }
             Catalog::Failed if self.page == "Model" => {
-                self.card.set_heading("Model · Using saved and built-in choices".into());
+                self.card
+                    .set_heading("Model · Using saved and built-in choices".into());
             }
             _ => {}
         }
@@ -194,13 +228,30 @@ impl App {
         let (provider, model) = name.split_once(':').unwrap_or((name, ""));
         let provider = canonical(provider);
         let model = if model.is_empty() {
-            PROVIDERS.iter().find(|p| p.id == provider).map_or("", |p| p.model)
-        } else { model };
+            PROVIDERS
+                .iter()
+                .find(|p| p.id == provider)
+                .map_or("", |p| p.model)
+        } else {
+            model
+        };
         let (stt, id) = catalog::split(catalog::ears(window, &self.settings));
-        let stt_model = window["ears"]["title"].as_str().filter(|v| !v.is_empty())
-            .or_else(|| catalog::transcribers(stt).iter().find(|v| v.0 == id).map(|v| v.1)).unwrap_or(id);
+        let stt_model = window["ears"]["title"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                catalog::transcribers(stt)
+                    .iter()
+                    .find(|v| v.0 == id)
+                    .map(|v| v.1)
+            })
+            .unwrap_or(id);
         let voice = window["voice"].as_str().unwrap_or("af_heart");
-        let voice_name = self.voices.iter().find(|v| v.0 == voice).map_or_else(|| catalog::voice_title(voice), |v| &v.1);
+        let voice_name = self
+            .voices
+            .iter()
+            .find(|v| v.0 == voice)
+            .map_or_else(|| catalog::voice_title(voice), |v| &v.1);
         let minutes = window["mic_minutes"].as_u64().unwrap_or(3);
         let info = |k: &str| {
             if self.settings.get(k).is_some() {
@@ -212,13 +263,26 @@ impl App {
         let rows = match page {
             "Settings" => vec![
                 row("Provider", provider_title(provider), ""),
-                row("Model", model_title(window["brain"]["title"].as_str().filter(|v| !v.is_empty()).unwrap_or(model)), ""),
+                row(
+                    "Model",
+                    model_title(
+                        window["brain"]["title"]
+                            .as_str()
+                            .filter(|v| !v.is_empty())
+                            .unwrap_or(model),
+                    ),
+                    "",
+                ),
                 row("Transcription", provider_title(stt), ""),
                 row("Model", stt_model, ""),
                 row("Voice", voice_name, ""),
                 row(
                     "Turn the mic off when quiet",
-                    &if minutes == 0 { "Never".into() } else { format!("{minutes} min") },
+                    &if minutes == 0 {
+                        "Never".into()
+                    } else {
+                        format!("{minutes} min")
+                    },
                     "",
                 ),
                 row(
@@ -274,7 +338,13 @@ impl App {
                 .collect(),
             "Provider" => PROVIDERS
                 .iter()
-                .map(|p| row(provider_title(p.id), if p.key.is_empty() { "" } else { info(p.key) }, ""))
+                .map(|p| {
+                    row(
+                        provider_title(p.id),
+                        if p.key.is_empty() { "" } else { info(p.key) },
+                        "",
+                    )
+                })
                 .collect(),
             "Model" => {
                 let mut rows = vec![
@@ -305,15 +375,54 @@ impl App {
                 rows.extend(list.iter().map(|v| row(v, "", "")));
                 rows
             }
-            "Transcription" => STT.iter().map(|p| row(provider_title(p), if *p == "pc" { "Offline" } else { info(&key_name(p)) }, "")).collect(),
-            "Transcription Model" => self.transcribers.iter().map(|(key, name)| row(name, if stt == self.stt_provider && key == id { "✓" } else { "" }, "")).collect(),
-            "Voice" => self.voices.iter().map(|(spec, name, kind)| {
-                let (p, _) = catalog::split(spec);
-                let suffix = if catalog::split(voice) == catalog::split(spec) { " ✓" }
-                    else if p != "pc" && self.settings.get(&key_name(p)).is_none() { " (Add key)" } else { "" };
-                row(name, &format!("{kind}{suffix}"), "")
-            }).collect(),
-            "API keys" => KEY_PROVIDERS.iter().map(|p| row(provider_title(p), info(&key_name(p)), KEY_HELP)).collect(),
+            "Transcription" => STT
+                .iter()
+                .map(|p| {
+                    row(
+                        provider_title(p),
+                        if *p == "pc" {
+                            "Offline"
+                        } else {
+                            info(&key_name(p))
+                        },
+                        "",
+                    )
+                })
+                .collect(),
+            "Transcription Model" => self
+                .transcribers
+                .iter()
+                .map(|(key, name)| {
+                    row(
+                        name,
+                        if stt == self.stt_provider && key == id {
+                            "✓"
+                        } else {
+                            ""
+                        },
+                        "",
+                    )
+                })
+                .collect(),
+            "Voice" => self
+                .voices
+                .iter()
+                .map(|(spec, name, kind)| {
+                    let (p, _) = catalog::split(spec);
+                    let suffix = if catalog::split(voice) == catalog::split(spec) {
+                        " ✓"
+                    } else if p != "pc" && self.settings.get(&key_name(p)).is_none() {
+                        " (Add key)"
+                    } else {
+                        ""
+                    };
+                    row(name, &format!("{kind}{suffix}"), "")
+                })
+                .collect(),
+            "API keys" => KEY_PROVIDERS
+                .iter()
+                .map(|p| row(provider_title(p), info(&key_name(p)), KEY_HELP))
+                .collect(),
             "Chat history" => {
                 self.history = std::fs::read_dir(self.root.join("chats"))
                     .into_iter()
@@ -357,10 +466,17 @@ impl App {
             .iter()
             .map(|s| row(s, "", ""))
             .collect(),
-            "Microphone timeout" => MINUTES.iter().map(|&m| {
-                let label = if m == 0 { "Never".to_owned() } else { format!("After {m} minutes") };
-                row(&label, if minutes == m { "✓" } else { "" }, "")
-            }).collect(),
+            "Microphone timeout" => MINUTES
+                .iter()
+                .map(|&m| {
+                    let label = if m == 0 {
+                        "Never".to_owned()
+                    } else {
+                        format!("After {m} minutes")
+                    };
+                    row(&label, if minutes == m { "✓" } else { "" }, "")
+                })
+                .collect(),
             _ => vec![],
         };
         let mut rows = rows;
@@ -444,8 +560,11 @@ impl App {
                 2 => self.open_models(),
                 _ => {
                     let m = &self.models[i - 3];
-                    let effort = self.win["brain"]["effort"].as_str().filter(|s| !s.is_empty())
-                        .map(|s| sightline_net::providers::nearest(s, &m.efforts)).unwrap_or_default();
+                    let effort = self.win["brain"]["effort"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| sightline_net::providers::nearest(s, &m.efforts))
+                        .unwrap_or_default();
                     self.win["brain"] = json!({"model":format!("{current}:{}",m.id),"title":m.title,
                         "context":m.context,"context_length":m.context,"levels":m.efforts,"effort":effort});
                     self.changed()?;
@@ -564,7 +683,11 @@ impl App {
 }
 #[test]
 fn structured_help() {
-    for s in HELP.iter().chain(&MAIN_HELP).chain([&SYSTEM_KEYS, &KEY_HELP]) {
+    for s in HELP
+        .iter()
+        .chain(&MAIN_HELP)
+        .chain([&SYSTEM_KEYS, &KEY_HELP])
+    {
         let mut lines = s.lines();
         assert!(lines.next().unwrap().ends_with(':'));
         assert!(lines.all(|line| line.contains(": ")), "{s}");

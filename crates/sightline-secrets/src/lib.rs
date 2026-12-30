@@ -85,6 +85,8 @@ fn first_run(root: &Path) -> Result<()> {
         "instructions.txt",
         "settings.json",
         "custom_prompt.txt",
+        "custom_instructions.txt",
+        "system_prompt_override.txt",
         "system_override.txt",
         "chats",
         "models",

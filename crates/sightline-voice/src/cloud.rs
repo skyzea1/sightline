@@ -230,7 +230,7 @@ pub fn transcribe(provider: &str, model: &str, key: &str, samples: &[f32]) -> Re
         .into())
 }
 
-pub fn synthesize(provider: &str, voice: &str, key: &str, text: &str) -> Result<(Vec<f32>, u32)> {
+fn speech_request(provider: &str, voice: &str, key: &str, text: &str) -> Result<reqwest::blocking::RequestBuilder> {
     ensure!(
         voice
             .bytes()
@@ -249,7 +249,14 @@ pub fn synthesize(provider: &str, voice: &str, key: &str, text: &str) -> Result<
         }
         _=>bail!("unknown voice provider"),
     };
-    let bytes = req.send()?.error_for_status()?.bytes()?;
+    Ok(req)
+}
+
+pub fn synthesize(provider: &str, voice: &str, key: &str, text: &str) -> Result<(Vec<f32>, u32)> {
+    let response = speech_request(provider, voice, key, text)?.send()?.error_for_status()?;
+    let format = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    ensure!(!format.contains("mpeg") && !format.contains("mp3"), "expected WAV or PCM");
+    let bytes = response.bytes()?;
     decode(
         &bytes,
         if provider == "speechmatics" {
@@ -262,10 +269,12 @@ pub fn synthesize(provider: &str, voice: &str, key: &str, text: &str) -> Result<
 
 fn decode(bytes: &[u8], fallback: u32) -> Result<(Vec<f32>, u32)> {
     ensure!(
-        !bytes.starts_with(b"ID3") && !bytes.starts_with(b"{"),
+        !bytes.starts_with(b"ID3") && !bytes.starts_with(b"{") && !bytes.starts_with(b"<"),
         "unexpected audio format"
     );
+    let (mut tag, mut bits) = (1, 16);
     let (data, rate, channels) = if bytes.starts_with(b"RIFF") {
+        ensure!(bytes.get(8..12) == Some(b"WAVE"), "invalid WAV header");
         let mut pos = 12;
         let mut rate = fallback;
         let mut channels = 1;
@@ -279,7 +288,9 @@ fn decode(bytes: &[u8], fallback: u32) -> Result<(Vec<f32>, u32)> {
             }
             if &head[..4] == b"fmt " {
                 let fmt = bytes.get(pos..pos + 16).context("invalid WAV format")?;
-                ensure!(fmt[0] == 1 && fmt[14] == 16, "expected 16-bit PCM");
+                tag = u16::from_le_bytes(fmt[..2].try_into()?);
+                bits = u16::from_le_bytes(fmt[14..16].try_into()?);
+                ensure!(matches!((tag,bits), (1,8 | 16 | 32) | (3,32)), "unsupported WAV format");
                 channels = u16::from_le_bytes(fmt[2..4].try_into()?) as usize;
                 rate = u32::from_le_bytes(fmt[4..8].try_into()?);
             }
@@ -289,8 +300,15 @@ fn decode(bytes: &[u8], fallback: u32) -> Result<(Vec<f32>, u32)> {
         (bytes, fallback, 1)
     };
     ensure!(channels > 0 && rate > 0, "invalid audio");
-    let samples = data.chunks_exact(2 * channels).map(|frame| {
-        frame.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.).sum::<f32>() / channels as f32
+    let width = usize::from(bits / 8);
+    ensure!(data.len() >= width * channels, "empty speech audio");
+    let samples = data.chunks_exact(width * channels).map(|frame| {
+        frame.chunks_exact(width).map(|b| match (tag, bits) {
+            (3, 32) => f32::from_le_bytes(b.try_into().unwrap()),
+            (1, 32) => i32::from_le_bytes(b.try_into().unwrap()) as f32 / 2147483648.,
+            (1, 8) => (b[0] as f32 - 128.) / 128.,
+            _ => i16::from_le_bytes(b.try_into().unwrap()) as f32 / 32768.,
+        }).sum::<f32>() / channels as f32
     }).collect();
     Ok((samples, rate))
 }
@@ -305,5 +323,40 @@ fn streaming_wav_and_pcm() -> Result<()> {
     assert!((x[0] - 0.5).abs() < 0.001);
     assert_eq!(decode(&bytes[44..], 24000)?.1, 24000);
     assert!(transcribe("openai", "whisper", "", &[0.; 512]).is_err());
+    Ok(())
+}
+
+#[test]
+fn speech_wire_contracts() -> Result<()> {
+    for (p, voice, host, header, auth) in [
+        ("assemblyai", "aai-carrie", "tts.us.assemblyai.com", "authorization", "test"),
+        ("speechmatics", "sarah", "preview.tts.speechmatics.com", "authorization", "Bearer test"),
+        ("deepgram", "aura-2-thalia-en", "api.deepgram.com", "authorization", "Token test"),
+        ("elevenlabs", "Rachel", "api.elevenlabs.io", "xi-api-key", "test"),
+        ("groq", "troy", "api.groq.com", "authorization", "Bearer test"),
+        ("openai", "alloy", "api.openai.com", "authorization", "Bearer test"),
+    ] {
+        let req = speech_request(p, voice, "test", "hello")?.build()?;
+        assert_eq!(req.url().host_str(), Some(host));
+        assert_eq!(req.headers()[header], auth);
+        let body: Value = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap())?;
+        assert!(body["input"] == "hello" || body["text"] == "hello");
+        if p == "assemblyai" {
+            assert_eq!(body["voice_id"], "aai-carrie");
+            assert_eq!(body["sample_rate"], 24000);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stereo_and_zero_length_streaming_header() -> Result<()> {
+    let mut bytes = wav(&[0.5, -0.5])?;
+    bytes[22] = 2;
+    bytes[40..44].fill(0);
+    let (samples, rate) = decode(&bytes, 24000)?;
+    assert_eq!(samples, [0.]);
+    assert_eq!(rate, 16000);
+    assert!(decode(&[], rate).is_err());
     Ok(())
 }

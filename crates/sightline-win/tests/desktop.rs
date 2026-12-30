@@ -76,6 +76,16 @@ fn background_edit_roundtrip() -> Result<()> {
         reader.apply(w, field.id, Pattern::Read)?.as_deref(),
         Some("verified")
     );
+    sightline_win::input::post_type(w, "posted text", Some(field.bounds.center()))?;
+    let mut posted = None;
+    for _ in 0..30 {
+        thread::sleep(Duration::from_millis(20));
+        posted = reader.apply(w, field.id, Pattern::Read)?;
+        if posted.as_deref() == Some("posted text") {
+            break;
+        }
+    }
+    assert_eq!(posted.as_deref(), Some("posted text"));
     let button = scene
         .controls
         .iter()

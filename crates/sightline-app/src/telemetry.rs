@@ -4,9 +4,7 @@ use windows::Win32::{
     Foundation::POINT,
     UI::{
         Input::KeyboardAndMouse::GetAsyncKeyState,
-        WindowsAndMessaging::{
-            GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint,
-        },
+        WindowsAndMessaging::{GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint},
     },
 };
 #[derive(Default)]
@@ -17,6 +15,7 @@ pub struct Hover {
     down: bool,
     esc: bool,
     over_panel: bool,
+    target: Option<i32>,
 }
 fn metric(label: &str, value: &str, rgb: u32) -> Metric {
     Metric {
@@ -46,6 +45,7 @@ impl App {
     pub fn dismiss(&mut self) {
         self.hover.open = None;
         self.hover.over_panel = false;
+        self.hover.target = None;
         self.hover.pin = false;
         self.hover.pending = None;
         self.card.set_selected(-1);
@@ -58,7 +58,16 @@ impl App {
         if self.hover.pin {
             return;
         }
-        if !inside && id >= 0 && self.hover.open.is_some_and(|open| open != id) {
+        if id >= 0 {
+            if inside {
+                self.hover.target = Some(id);
+            } else if self.hover.target == Some(id) {
+                self.hover.target = None;
+            } else {
+                return;
+            }
+        }
+        if !inside && (self.hover.target.is_some() || self.hover.over_panel) {
             return;
         }
         if inside && id == -1 {
@@ -200,6 +209,16 @@ impl App {
         self.pop.set_system_ratio(s.sys_tok as f32 / cap);
         self.pop.set_screen_ratio(s.screen_tok as f32 / cap);
         self.pop.set_chat_ratio(s.chat_tok as f32 / cap);
+        self.place_popup(id);
+        let _ = self.pop.show();
+        style(self.pop.window(), 12., true);
+    }
+    pub fn reposition_popup(&self) {
+        if let Some(id) = self.hover.open {
+            self.place_popup(id);
+        }
+    }
+    fn place_popup(&self, id: i32) {
         let win = self.card.window();
         let pos = win.position();
         let sz = win.size();
@@ -216,7 +235,5 @@ impl App {
         self.pop
             .window()
             .set_position(slint::PhysicalPosition::new(x, y));
-        let _ = self.pop.show();
-        style(self.pop.window(), 12., true);
     }
 }

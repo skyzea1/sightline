@@ -18,7 +18,8 @@ pub fn canonical(provider: &str) -> &str {
 
 pub fn model_title(title: &str) -> &str {
     let title = title.split_once(": ").map_or(title, |(_, name)| name);
-    title.strip_prefix("accounts/fireworks/models/")
+    title
+        .strip_prefix("accounts/fireworks/models/")
         .or_else(|| title.strip_prefix("accounts/fireworks/routers/"))
         .unwrap_or(title)
 }
@@ -261,32 +262,55 @@ impl Model {
         static NOT_CHAT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)embed|tts|whisper|audio|image|moderation|realtime|transcri|dall-e|sora|veo|imagen|live|rerank|guard|aqa|deep-research|antigravity|computer-use|robotics|lyria|nano-banana|morph-v3|relace-|:batch$").unwrap()
         });
-        if id.is_empty() || p != "custom" && NOT_CHAT.is_match(id)
-            || p == "openrouter" && row["architecture"]["output_modalities"].as_array()
-                .is_some_and(|a| !a.iter().any(|v| v == "text"))
+        if id.is_empty()
+            || p != "custom" && NOT_CHAT.is_match(id)
+            || p == "openrouter"
+                && row["architecture"]["output_modalities"]
+                    .as_array()
+                    .is_some_and(|a| !a.iter().any(|v| v == "text"))
         {
             return None;
         }
         let reasoning = &row["reasoning"];
-        let raw = reasoning.get("supported_efforts")
+        let raw = reasoning
+            .get("supported_efforts")
             .or_else(|| row.get("supported_reasoning_efforts"))
             .or_else(|| row.get("reasoning_efforts"))
             .or_else(|| row.get("supported_efforts"))
             .or_else(|| row.get("supportedReasoningEfforts"));
         let efforts = if let Some(levels) = raw.and_then(Value::as_array) {
-            EFFORTS.iter().copied().filter(|&level| {
-                levels.iter().any(|v| v == level || v["reasoningEffort"] == level)
-                    && (level != "none" || reasoning["mandatory"] != true)
-            }).map(String::from).collect()
-        } else if reasoning == false || row["supports_reasoning"] == false || row["supports_thinking"] == false {
+            EFFORTS
+                .iter()
+                .copied()
+                .filter(|&level| {
+                    levels
+                        .iter()
+                        .any(|v| v == level || v["reasoningEffort"] == level)
+                        && (level != "none" || reasoning["mandatory"] != true)
+                })
+                .map(String::from)
+                .collect()
+        } else if reasoning == false
+            || row["supports_reasoning"] == false
+            || row["supports_thinking"] == false
+        {
             vec![]
         } else if p == "openrouter" {
-            EFFORTS.iter().copied().filter(|&level| raw.is_some() && (level != "none" || reasoning["mandatory"] != true)).map(String::from).collect()
+            EFFORTS
+                .iter()
+                .copied()
+                .filter(|&level| {
+                    raw.is_some() && (level != "none" || reasoning["mandatory"] != true)
+                })
+                .map(String::from)
+                .collect()
         } else {
             levels_of(p, id)
         };
-        let title = ["display_name", "displayName", "name"].iter()
-            .find_map(|k| row[*k].as_str().filter(|s| !s.is_empty())).unwrap_or(id);
+        let title = ["display_name", "displayName", "name"]
+            .iter()
+            .find_map(|k| row[*k].as_str().filter(|s| !s.is_empty()))
+            .unwrap_or(id);
         Some(Self {
             id: id.into(),
             title: model_title(title).into(),

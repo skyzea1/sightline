@@ -119,7 +119,9 @@ fn key(s: &Settings, p: &str) -> Result<String> {
 }
 
 fn context_limit(win: &Value) -> Option<u64> {
-    ["context", "context_length"].iter().find_map(|k| win["brain"][*k].as_u64().filter(|n| *n > 0))
+    ["context", "context_length"]
+        .iter()
+        .find_map(|k| win["brain"][*k].as_u64().filter(|n| *n > 0))
 }
 
 fn discover(s: &Settings, query: Query) -> Result<Catalog> {
@@ -157,7 +159,7 @@ pub fn start(root: PathBuf) -> Bridge {
         let mut models = sightline_voice::Models::default();
         let mut agent: Option<Agent> = None;
         let mut chat = Chat::default();
-        while let Ok(work) = rx.recv() { 
+        while let Ok(work) = rx.recv() {
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
                     let s = Arc::new(Settings::open(&root)?);
@@ -294,6 +296,9 @@ fn python_profile() {
     assert_eq!(catalog::key_name("dg"), "DEEPGRAM_API_KEY");
     assert_eq!(catalog::key_name("google"), "GEMINI_API_KEY");
     assert_eq!(context_limit(&win), Some(131072));
-    assert_eq!(context_limit(&json!({"brain":{"context_length":65536}})), Some(65536));
+    assert_eq!(
+        context_limit(&json!({"brain":{"context_length":65536}})),
+        Some(65536)
+    );
     assert_eq!(catalog::transcribers(provider)[0].0, "universal-3-6-pro");
 }

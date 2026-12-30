@@ -36,29 +36,87 @@ pub fn split(spec: &str) -> (&str, &str) {
 }
 
 pub const MINUTES: [u64; 5] = [3, 5, 10, 30, 0];
-pub const STT: &[&str] = &["openrouter", "mistral", "openai", "groq", "assemblyai", "speechmatics", "deepgram", "pc"];
+pub const STT: &[&str] = &[
+    "openrouter",
+    "mistral",
+    "openai",
+    "groq",
+    "assemblyai",
+    "speechmatics",
+    "deepgram",
+    "pc",
+];
 
 pub fn ears<'a>(win: &'a Value, settings: &'a Settings) -> &'a str {
-    if let Some(spec) = win["ears"]["model"].as_str().or_else(|| win["stt"].as_str()).filter(|s| !s.is_empty()) {
+    if let Some(spec) = win["ears"]["model"]
+        .as_str()
+        .or_else(|| win["stt"].as_str())
+        .filter(|s| !s.is_empty())
+    {
         return spec;
     }
-    let mut choices = ["SIGHTLINE_STT_FINAL", "SIGHTLINE_STT", "SIGHTLINE_STT_BACKUP"]
-        .into_iter().filter_map(|key| settings.get(key)).filter(|v| !v.is_empty());
-    choices.clone().find(|spec| {
-        let (p, _) = split(spec);
-        p == "pc" || settings.get(&key_name(p)).is_some()
-    }).or_else(|| choices.next()).unwrap_or("pc:moonshine-tiny")
+    let mut choices = [
+        "SIGHTLINE_STT_FINAL",
+        "SIGHTLINE_STT",
+        "SIGHTLINE_STT_BACKUP",
+    ]
+    .into_iter()
+    .filter_map(|key| settings.get(key))
+    .filter(|v| !v.is_empty());
+    choices
+        .clone()
+        .find(|spec| {
+            let (p, _) = split(spec);
+            p == "pc" || settings.get(&key_name(p)).is_some()
+        })
+        .or_else(|| choices.next())
+        .unwrap_or("pc:moonshine-tiny")
 }
 
 pub fn transcribers(p: &str) -> &'static [(&'static str, &'static str)] {
     match canonical(p) {
-        "assemblyai" => &[("universal-3-6-pro", "Universal-3 Pro (Fast Sync)"), ("universal-2", "Universal-2"), ("best", "Best (Async v2)")],
-        "deepgram" => &[("nova-3", "Nova-3"), ("nova-2", "Nova-2"), ("whisper-large", "Whisper Large")],
-        "speechmatics" => &[("enhanced", "Speechmatics Enhanced"), ("standard", "Speechmatics Standard")],
-        "openai" => &[("gpt-4o-transcribe", "GPT-4o Transcribe"), ("gpt-4o-mini-transcribe", "GPT-4o Mini Transcribe"), ("whisper-1", "Whisper 1")],
-        "groq" => &[("whisper-large-v3-turbo", "Whisper Large V3 Turbo"), ("whisper-large-v3", "Whisper Large V3")],
-        "mistral" => &[("voxtral-mini-latest", "Voxtral Mini"), ("voxtral-mini-transcribe-2507", "Voxtral Mini Transcribe")],
-        "openrouter" => &[("inworld/inworld-stt-1.5-realtime", "Inworld STT 1.5 Realtime"), ("inworld/inworld-stt-1.5-realtime:free", "Inworld STT 1.5 Realtime (Free)"), ("inworld/inworld-stt-1", "Inworld STT 1"), ("mistralai/voxtral-small-transcribe-3-1", "Voxtral Small Transcribe 3.1")],
+        "assemblyai" => &[
+            ("universal-3-6-pro", "Universal-3 Pro (Fast Sync)"),
+            ("universal-2", "Universal-2"),
+            ("best", "Best (Async v2)"),
+        ],
+        "deepgram" => &[
+            ("nova-3", "Nova-3"),
+            ("nova-2", "Nova-2"),
+            ("whisper-large", "Whisper Large"),
+        ],
+        "speechmatics" => &[
+            ("enhanced", "Speechmatics Enhanced"),
+            ("standard", "Speechmatics Standard"),
+        ],
+        "openai" => &[
+            ("gpt-4o-transcribe", "GPT-4o Transcribe"),
+            ("gpt-4o-mini-transcribe", "GPT-4o Mini Transcribe"),
+            ("whisper-1", "Whisper 1"),
+        ],
+        "groq" => &[
+            ("whisper-large-v3-turbo", "Whisper Large V3 Turbo"),
+            ("whisper-large-v3", "Whisper Large V3"),
+        ],
+        "mistral" => &[
+            ("voxtral-mini-latest", "Voxtral Mini"),
+            ("voxtral-mini-transcribe-2507", "Voxtral Mini Transcribe"),
+        ],
+        "openrouter" => &[
+            (
+                "inworld/inworld-stt-1.5-realtime",
+                "Inworld STT 1.5 Realtime",
+            ),
+            (
+                "inworld/inworld-stt-1.5-realtime:free",
+                "Inworld STT 1.5 Realtime (Free)",
+            ),
+            ("inworld/inworld-stt-1", "Inworld STT 1"),
+            (
+                "mistralai/voxtral-small-transcribe-3-1",
+                "Voxtral Small Transcribe 3.1",
+            ),
+        ],
         _ => &[("moonshine-tiny", "Moonshine Tiny")],
     }
 }
@@ -109,5 +167,8 @@ pub const VOICES: &[(&str, &str, &str)] = &[
 ];
 
 pub fn voice_title(spec: &str) -> &str {
-    VOICES.iter().find(|v| split(v.0) == split(spec)).map_or(split(spec).1, |v| v.1)
+    VOICES
+        .iter()
+        .find(|v| split(v.0) == split(spec))
+        .map_or(split(spec).1, |v| v.1)
 }
