@@ -23,10 +23,11 @@ function Wait-SightlineBar([Diagnostics.Process]$App, [bool]$Visible) {
     do {
         $App.Refresh()
         if ($App.HasExited) { throw 'Primary instance exited while toggling the tray' }
-        if (($App.MainWindowHandle -ne 0) -eq $Visible) { return }
+        $shown = $App.MainWindowHandle -ne [IntPtr]::Zero -and $App.MainWindowTitle -eq 'Sightline'
+        if ($shown -eq $Visible) { return }
         [Threading.Thread]::Sleep(25)
     } while ($wait.ElapsedMilliseconds -lt 5000)
-    throw "Timed out waiting for bar visibility to become $Visible"
+    throw "Expected bar visibility $Visible, got HWND $($App.MainWindowHandle) title '$($App.MainWindowTitle)'"
 }
 
 function Test-SightlineRestore([Diagnostics.Process]$Primary, [string]$Exe) {
@@ -56,7 +57,7 @@ function Get-SightlinePerformance([string]$Exe) {
                 if (Test-Path $crash) { Write-Host (Get-Content -Raw $crash) }
                 throw "Exited before first window ($($p.ExitCode))"
             }
-            if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq 'Sightline') { break }
+            if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle -eq 'Sightline') { break }
             if ($watch.ElapsedMilliseconds -gt 15000) { throw "First window timed out" }
             [Threading.Thread]::Sleep(5)
         } while ($true)
@@ -75,6 +76,7 @@ function Get-SightlinePerformance([string]$Exe) {
             idle_working_set_bytes = $p.WorkingSet64
             idle_private_bytes = $p.PrivateMemorySize64
         }
+        Write-Host "Cold launch: $($sample | ConvertTo-Json -Compress)"
         Test-SightlineRestore $p $Exe
         return $sample
     } finally {
@@ -95,7 +97,7 @@ if ($proc.ExitCode -ne 0) { throw "Installer failed ($($proc.ExitCode))" }
 if ((Get-FileHash $installed).Hash -cne (Get-FileHash $portable).Hash) { throw 'Installed image differs' }
 Start-Sleep -Seconds 3
 $app = Get-Process -Name Sightline -ErrorAction SilentlyContinue | Where-Object Path -eq $installed
-if (!$app -or !$app.MainWindowHandle) { throw 'Silent setup did not relaunch the application' }
+if (!$app -or $app.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Silent setup did not relaunch the application' }
 $app.Kill()
 $app.WaitForExit()
 Test-SightlineBinary $installed
