@@ -10,7 +10,7 @@ use sightline_agent::history::{Chat, Stats};
 use sightline_app::*;
 use sightline_secrets::{Settings, atomic_write};
 use sightline_types::Rect;
-use sightline_win::shell::{Event, Instance, Shell, chat_style};
+use sightline_win::shell::{Event, Instance, Shell, frameless_window_style};
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, PhysicalPosition, Window};
 use std::{
@@ -60,20 +60,16 @@ fn style(window: &Window, r: f32, quiet: bool) {
     if h == 0 {
         return;
     }
-    if quiet {
-        let _ = chat_style(h);
+    if frameless_window_style(h, quiet).is_err() {
+        return;
     }
-    let s = window.size();
-    let diameter = (2. * r * window.scale_factor()) as i32;
     unsafe {
-        let region = CreateRoundRectRgn(
-            0,
-            0,
-            s.width as i32 + 1,
-            s.height as i32 + 1,
-            diameter,
-            diameter,
-        );
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        if windows::Win32::UI::WindowsAndMessaging::GetClientRect(HWND(h as _), &mut rect).is_err() {
+            return;
+        }
+        let diameter = if r == 0. { rect.bottom } else { (2. * r * window.scale_factor()).round() as i32 };
+        let region = CreateRoundRectRgn(0, 0, rect.right + 1, rect.bottom + 1, diameter, diameter);
         if SetWindowRgn(HWND(h as _), Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
         }
@@ -263,7 +259,7 @@ impl App {
             "show" | "toggle" => {
                 self.visible = true;
                 self.bar.show()?;
-                style(self.bar.window(), 18., false);
+                style(self.bar.window(), 0., self.bar.get_busy());
                 if self.opened {
                     self.show_card();
                 }
@@ -475,17 +471,15 @@ impl App {
         }
         self.check_popup();
         // winit can create or replace the HWND after show() or a DPI transition.
-        for window in [self.card.window(), self.pop.window()] {
+        for (window, radius, quiet) in [
+            (self.bar.window(), 0., self.bar.get_busy()),
+            (self.card.window(), 14., true),
+            (self.pop.window(), 12., true),
+        ] {
             if window.is_visible() {
                 let id = handle(window);
-                if id != 0 {
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        GWL_EXSTYLE, GetWindowLongW, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
-                    };
-                    let ex = unsafe { GetWindowLongW(HWND(id as _), GWL_EXSTYLE) } as u32;
-                    if ex & WS_EX_NOACTIVATE.0 == 0 || ex & WS_EX_TRANSPARENT.0 != 0 {
-                        chat_style(id)?;
-                    }
+                if id != 0 && frameless_window_style(id, quiet)? {
+                    style(window, radius, quiet);
                 }
             }
         }
@@ -496,7 +490,7 @@ impl App {
         );
         if self.geometry != dims {
             self.geometry = dims;
-            style(self.bar.window(), 18., false);
+            style(self.bar.window(), 0., self.bar.get_busy());
             if self.opened {
                 self.align();
                 style(self.card.window(), 14., true);
@@ -623,7 +617,7 @@ fn launch(root: PathBuf, started: Instant) -> Result<()> {
     let first_run = saved.is_none();
     bar.show()?;
     position(&bar, saved.as_ref().unwrap_or(&Value::Null));
-    style(bar.window(), 18., false);
+    style(bar.window(), 0., false);
     let shown = started.elapsed();
     after_first_frame(bar.window(), move || {
         let painted = started.elapsed();

@@ -1,8 +1,51 @@
 use super::*;
 use std::{fs, io::Write};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongW, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
-};
+use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
+
+fn check_frame(win: &Window, name: &str, quiet: bool) -> Result<()> {
+    let h = HWND(handle(win) as _);
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    unsafe {
+        let flags = GetWindowLongW(h, GWL_STYLE) as u32;
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        ensure!(flags & (WS_CAPTION | WS_THICKFRAME).0 == 0 && flags & WS_POPUP.0 != 0,
+            "{name} has a frame: {flags:x}");
+        ensure!(ex & WS_EX_TOOLWINDOW.0 != 0 && ex & (WS_EX_APPWINDOW | WS_EX_TRANSPARENT).0 == 0
+            && (ex & WS_EX_NOACTIVATE.0 != 0) == quiet, "{name} ex style {ex:x}");
+        GetWindowRect(h, &mut outer)?;
+        GetClientRect(h, &mut client)?;
+    }
+    ensure!(outer.right - outer.left == client.right && outer.bottom - outer.top == client.bottom,
+        "{name} non-client pixels: {outer:?} vs {client:?}");
+    Ok(())
+}
+
+fn check_pill(dir: &Path, win: &Window) -> Result<()> {
+    let frame = sightline_win::print_window(handle(win))?;
+    let width = frame.bounds.width() as usize;
+    let height = frame.bounds.height() as usize;
+    ensure!(width >= 290 && height >= 35, "pill dimensions {width}x{height}");
+    let mut file = fs::File::create(dir.join("native.rgba"))?;
+    file.write_all(&(width as u32).to_le_bytes())?;
+    file.write_all(&(height as u32).to_le_bytes())?;
+    for pixel in frame.rgb.chunks_exact(3) {
+        file.write_all(&[pixel[0], pixel[1], pixel[2], 255])?;
+    }
+    for (y, row) in frame.rgb.chunks_exact(3 * width).enumerate() {
+        let dark = row.chunks_exact(3).filter(|p| p.iter().all(|c| c.abs_diff(0x58) <= 3)).count();
+        ensure!(dark * 2 > width, "PrintWindow row {y}: {dark}/{width} pill pixels");
+    }
+    unsafe {
+        let rgn = CreateRectRgn(0, 0, 0, 0);
+        let _ = GetWindowRgn(HWND(handle(win) as _), rgn);
+        let round = !PtInRegion(rgn, 0, 0).as_bool()
+            && PtInRegion(rgn, width as i32 / 2, 2).as_bool();
+        let _ = DeleteObject(rgn.into());
+        ensure!(round, "pill missing rounded region");
+    }
+    Ok(())
+}
 
 fn snapshot(dir: &Path, win: &Window, name: &str) -> Result<()> {
     let pixels = win.take_snapshot().map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -19,8 +62,6 @@ pub fn run(dir: PathBuf) -> Result<()> {
     let bar = Bar::new()?;
     let card = Card::new()?;
     let pop = Popover::new()?;
-    bar.set_busy(true);
-    bar.set_status("Thinking · Shift+Esc".into());
     card.set_heading("Sightline".into());
     card.set_chat(true);
     card.set_tall(290.);
@@ -46,6 +87,10 @@ pub fn run(dir: PathBuf) -> Result<()> {
     .collect::<Vec<_>>();
     pop.set_items(std::rc::Rc::new(slint::VecModel::from(items)).into());
     bar.show()?;
+    style(bar.window(), 0., false);
+    bar.window().set_position(PhysicalPosition::new(50, 50));
+    card.window().set_position(PhysicalPosition::new(50, 120));
+    pop.window().set_position(PhysicalPosition::new(50, 450));
     card.show()?;
     pop.show()?;
     style(card.window(), 14., true);
@@ -56,13 +101,10 @@ pub fn run(dir: PathBuf) -> Result<()> {
         Duration::from_millis(700),
         move || {
             let result = (|| -> Result<()> {
-                let hwnd = HWND(handle(card.window()) as _);
-                chat_style(hwnd.0 as isize)?;
-                let ex = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
-                ensure!(
-                    ex & WS_EX_NOACTIVATE.0 != 0 && ex & WS_EX_TRANSPARENT.0 == 0,
-                    "card must be interactive, handle={hwnd:?} styles={ex:x}"
-                );
+                check_frame(bar.window(), "bar", false)?;
+                check_frame(card.window(), "card", true)?;
+                check_frame(pop.window(), "popover", true)?;
+                check_pill(&dir, bar.window())?;
                 snapshot(&dir, bar.window(), "bar")?;
                 snapshot(&dir, card.window(), "card")?;
                 snapshot(&dir, pop.window(), "pop")?;

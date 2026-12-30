@@ -26,6 +26,7 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
         winresource::WindowsResource::new()
             .set_icon("../../sightline/sightline.ico")
+            .set("FileDescription", "Sightline")
             .set("ProductName", "Sightline")
             .compile()
             .unwrap();

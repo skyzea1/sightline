@@ -7,7 +7,7 @@ pub mod pointer;
 pub mod shell;
 mod uia;
 use anyhow::{Result, ensure};
-pub use capture::{Frame, capture};
+pub use capture::{Frame, capture, print_window};
 use sightline_types::Rect;
 pub use uia::{Pattern, Reader};
 use windows::Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::*};

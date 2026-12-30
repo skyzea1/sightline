@@ -98,6 +98,19 @@ fn unobstructed(w: Window, r: Rect) -> bool {
     }
     false
 }
+/// Capture the native window including its non-client area. No desktop fallback.
+pub fn print_window(id: isize) -> Result<Frame> {
+    let hwnd = HWND(id as _);
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(hwnd, &mut r)? };
+    let bounds = Rect(r.left, r.top, r.right, r.bottom);
+    let mut dib = Dib::new(bounds.width(), bounds.height())?;
+    dib.bytes().fill(0);
+    ensure!(unsafe { PrintWindow(hwnd, dib.dc, PW_RENDERFULLCONTENT).as_bool() }, "PrintWindow failed");
+    let rgb = dib.bytes().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    Ok(Frame { bounds, rgb })
+}
+
 pub fn capture(w: Window) -> Result<Frame> {
     let h = w.check()?;
     let bounds = w.bounds()?;

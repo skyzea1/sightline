@@ -10,7 +10,7 @@ def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-for name in ["bar", "card", "pop"]:
+for name in ["bar", "card", "pop", "native"]:
     raw = (Path(sys.argv[1]) / (name + ".rgba")).read_bytes()
     w, h = struct.unpack("<II", raw[:8])
     assert len(raw) == 8 + 4 * w * h and w > 0 and h > 0

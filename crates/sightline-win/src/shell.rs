@@ -205,27 +205,41 @@ fn pump(tx: mpsc::Sender<Event>, ready: &mpsc::Sender<Result<isize>>) -> Result<
     Ok(())
 }
 
-/// Keep the chat card interactive without activating it.
-pub fn chat_style(id: isize) -> Result<()> {
+/// winit may restore its cached window flags on show, resize or a DPI change.
+/// Read both sets every time, but only invalidate the frame on a change.
+pub fn frameless_window_style(id: isize, no_activate: bool) -> Result<bool> {
     let h = HWND(id as _);
     unsafe {
+        let old = GetWindowLongW(h, GWL_STYLE) as u32;
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-        SetWindowLongW(
-            h,
-            GWL_EXSTYLE,
-            ((ex | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) & !WS_EX_TRANSPARENT.0) as i32,
-        );
+        let frame = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+            | WS_SYSMENU | WS_BORDER | WS_DLGFRAME;
+        let style = (old & !frame.0) | WS_POPUP.0;
+        let mut extended = (ex | WS_EX_TOOLWINDOW.0)
+            & !(WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0;
+        if no_activate {
+            extended |= WS_EX_NOACTIVATE.0;
+        }
+        if old == style && ex == extended && ex & WS_EX_TOPMOST.0 != 0 {
+            return Ok(false);
+        }
+        if old != style {
+            SetWindowLongW(h, GWL_STYLE, style as i32);
+        }
+        if ex != extended {
+            SetWindowLongW(h, GWL_EXSTYLE, extended as i32);
+        }
         SetWindowPos(
             h,
-            None,
+            Some(HWND_TOPMOST),
             0,
             0,
             0,
             0,
-            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 #[test]
 fn embedded_icon_is_loadable() -> Result<()> {
