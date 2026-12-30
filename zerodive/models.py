@@ -62,9 +62,10 @@ SPEECH_ONLY = {
     "mistral": Provider("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
     "assemblyai": Provider("https://api.assemblyai.com/v2", "ASSEMBLYAI_API_KEY"),
     "speechmatics": Provider("https://eu1.asr.api.speechmatics.com/v2", "SPEECHMATICS_API_KEY"),
+    "deepgram": Provider("https://api.deepgram.com/v1", "DEEPGRAM_API_KEY"),
     "pc": Provider("", ""),
 }
-SPEECH = ["openrouter", "mistral", "openai", "groq", "assemblyai", "speechmatics", "pc"]     # those that can write down speech
+SPEECH = ["openrouter", "mistral", "openai", "groq", "assemblyai", "speechmatics", "deepgram", "pc"]     # those that can write down speech
 PC_EARS = "pc:moonshine-tiny"       # writes down speech on this PC, without a key: used when no other is set up
 
 
@@ -74,7 +75,7 @@ FREE_BACKUPS = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"]
 TITLES = {"deepseek": "DeepSeek", "openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Google Gemini",
           "codex": "ChatGPT (via Codex)",
           "moonshot": "Moonshot (Kimi)", "fireworks": "Fireworks", "groq": "Groq", "ollama": "Ollama", "lmstudio": "LM Studio",
-          "custom": "Other address", "mistral": "Mistral", "assemblyai": "AssemblyAI", "speechmatics": "Speechmatics",
+          "custom": "Other address", "mistral": "Mistral", "assemblyai": "AssemblyAI", "speechmatics": "Speechmatics", "deepgram": "Deepgram",
           "pc": "This Mac" if sys.platform == "darwin" else "This PC"}
 LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 # Thinking counts against the length of the reply, so it gets room of its own.
@@ -264,6 +265,8 @@ def address(provider: str) -> tuple[str, dict]:
         raise ModelError(f"{p.key} is not set. Right-click the bar to add it, or put it in the .env file")
     if provider == "assemblyai":
         return url, {"Authorization": key} if key else {}
+    if provider == "deepgram":
+        return url, {"Authorization": f"Token {key}"} if key else {}
     return url, {"Authorization": f"Bearer {key}"} if key else {}
 
 
@@ -375,6 +378,21 @@ def list_transcribers(provider: str) -> list[Offer]:
         return [
             Offer("enhanced", "Speechmatics Enhanced", "Higher accuracy"),
             Offer("standard", "Speechmatics Standard", "Faster, lower cost"),
+        ]
+    if provider == "deepgram":
+        url, headers = address("deepgram")
+        try:
+            r = httpx.get(f"{url}/auth/token", headers=headers, timeout=15)
+        except httpx.HTTPError as e:
+            raise ModelError("could not reach Deepgram") from e
+        if r.status_code in (401, 403):
+            raise ModelError("Deepgram did not accept the key", 401)
+        if r.status_code >= 400:
+            raise ModelError(f"Deepgram returned {r.status_code}", r.status_code)
+        return [
+            Offer("nova-3", "Nova-3", "Latest, highest accuracy & speed"),
+            Offer("nova-2", "Nova-2", "Fast & lower cost"),
+            Offer("whisper-large", "Whisper Large", "Deepgram hosted Whisper"),
         ]
     found = {}
     for m in _rows(provider, {"output_modalities": "transcription"} if provider == "openrouter" else None):

@@ -802,6 +802,58 @@ class SpeechmaticsSTT:
             return None
 
 
+
+class DeepgramSTT:
+    """Speech-to-text via Deepgram REST API (/v1/listen) using Nova-3 / Nova-2 / Whisper."""
+
+    def __init__(self, model: str):
+        import httpx
+        self.model, self.provider, self.problem = model or "nova-3", "deepgram", ""
+        self.url, self.headers = address("deepgram")
+        self.http = httpx.Client(headers=self.headers, timeout=httpx.Timeout(30, connect=10))
+
+    def check(self) -> str:
+        try:
+            r = self.http.get(f"{self.url}/auth/token", timeout=12)
+            if r.status_code in (401, 403):
+                self.problem = "401 Deepgram did not accept the key"
+                return self.problem
+            if r.status_code >= 400:
+                self.problem = f"{r.status_code} {r.text[:160]}"
+                return self.problem
+            self.problem = ""
+            return ""
+        except Exception as e:  # noqa: BLE001
+            self.problem = f"{type(e).__name__}: {str(e)[:160]}"
+            return self.problem
+
+    def __call__(self, sound: np.ndarray, names: list[str] = (), wanted=lambda: True) -> str | None:
+        if not wanted():
+            return None
+        wav = _wav(sound)
+        try:
+            r = self.http.post(
+                f"{self.url}/listen",
+                params={"model": self.model, "smart_format": "true", "language": "en"},
+                headers={"Content-Type": "audio/wav"},
+                content=wav,
+                timeout=25,
+            )
+            if r.status_code in (401, 403):
+                self.problem = "401 Deepgram did not accept the key"
+                return None
+            if r.status_code >= 400:
+                self.problem = f"{r.status_code} {r.text[:160]}"
+                return None
+            data = r.json()
+            alts = ((data.get("results") or {}).get("channels") or [{}])[0].get("alternatives") or [{}]
+            self.problem = ""
+            return (alts[0].get("transcript") or "").strip()
+        except Exception as e:  # noqa: BLE001
+            self.problem = f"{type(e).__name__}: {str(e)[:160]}"
+            return None
+
+
 CLOUD_VOICES: dict[str, tuple[str, str]] = {
     "aai:aai-kyla": ("Kyla", "AssemblyAI · Woman"),
     "aai:aai-audrey": ("Audrey", "AssemblyAI · Woman"),
@@ -812,6 +864,10 @@ CLOUD_VOICES: dict[str, tuple[str, str]] = {
     "sm:theo": ("Theo", "Speechmatics · British man"),
     "sm:megan": ("Megan", "Speechmatics · American woman"),
     "sm:jack": ("Jack", "Speechmatics · British man"),
+    "dg:aura-2-thalia-en": ("Thalia", "Deepgram Aura-2 · Woman"),
+    "dg:aura-2-helena-en": ("Helena", "Deepgram Aura-2 · Woman"),
+    "dg:aura-2-apollo-en": ("Apollo", "Deepgram Aura-2 · Man"),
+    "dg:aura-2-orpheus-en": ("Orpheus", "Deepgram Aura-2 · Man"),
 }
 
 
@@ -820,6 +876,8 @@ def cloud_tts_provider(voice_id: str) -> str:
         return "assemblyai"
     if voice_id.startswith("sm:"):
         return "speechmatics"
+    if voice_id.startswith("dg:"):
+        return "deepgram"
     return ""
 
 
@@ -879,10 +937,24 @@ def synthesize_cloud_tts(text: str, voice_id: str) -> tuple[np.ndarray, int]:
         if r.status_code >= 400:
             raise ValueError(f"Speechmatics TTS {r.status_code}: {r.text[:140]}")
         return _decode_wav(r.content)
+    if prov == "deepgram":
+        key = CONFIG.get("DEEPGRAM_API_KEY", "")
+        if not key:
+            raise ValueError("DEEPGRAM_API_KEY is not set")
+        r = httpx.post(
+            "https://api.deepgram.com/v1/speak",
+            params={"model": vid, "encoding": "linear16", "container": "wav"},
+            headers={"Authorization": f"Token {key}", "Content-Type": "application/json"},
+            json={"text": text},
+            timeout=25,
+        )
+        if r.status_code >= 400:
+            raise ValueError(f"Deepgram TTS {r.status_code}: {r.text[:140]}")
+        return _decode_wav(r.content)
     raise ValueError(f"unknown cloud voice: {voice_id}")
 
 
-def service(spec: str) -> Live | Careful | OnPC | AssemblyAISTT | SpeechmaticsSTT | None:
+def service(spec: str) -> Live | Careful | OnPC | AssemblyAISTT | SpeechmaticsSTT | DeepgramSTT | None:
     """'openrouter:mistralai/voxtral-small-transcribe-3-1'. None without a model or its key."""
     if not can_hear(spec):
         return None
@@ -893,6 +965,8 @@ def service(spec: str) -> Live | Careful | OnPC | AssemblyAISTT | SpeechmaticsST
         return AssemblyAISTT(model)
     if provider == "speechmatics":
         return SpeechmaticsSTT(model)
+    if provider == "deepgram":
+        return DeepgramSTT(model)
     return Live(model, CONFIG["OPENROUTER_API_KEY"]) if listens_live(spec) else Careful(model, provider)
 
 
@@ -902,7 +976,7 @@ def services(spec: str = "") -> dict:
     chosen = spec or EARS.get("model", "")
     first = service(chosen or CONFIG.get("ZERODIVE_STT", ""))
     found = {"live": first if isinstance(first, Live) else None,
-             "careful": first if isinstance(first, (Careful, OnPC, AssemblyAISTT, SpeechmaticsSTT)) else None, "backup": None}
+             "careful": first if isinstance(first, (Careful, OnPC, AssemblyAISTT, SpeechmaticsSTT, DeepgramSTT)) else None, "backup": None}
     if not chosen:                       # a service chosen in the window is the only one that hears anything
         final, backup = (service(CONFIG.get(name, "")) for name in ("ZERODIVE_STT_FINAL", "ZERODIVE_STT_BACKUP"))
         found.update(careful=final or found["careful"], backup=backup)

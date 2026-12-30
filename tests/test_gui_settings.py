@@ -175,3 +175,20 @@ def test_v106_features(tmp_path, monkeypatch):
     assert ko.loaded()
     ko.unload()
     assert not ko.loaded() and not ko.ready
+
+
+def test_deepgram_stt_and_tts(monkeypatch):
+    from zerodive import voice
+
+    assert "deepgram" in models.SPEECH
+    assert models.TITLES["deepgram"] == "Deepgram"
+    monkeypatch.setitem(models.CONFIG, "DEEPGRAM_API_KEY", "dg-secret")
+    url, hdr = models.address("deepgram")
+    assert url == "https://api.deepgram.com/v1"
+    assert hdr == {"Authorization": "Token dg-secret"}
+    svc = voice.service("deepgram:nova-3")
+    assert isinstance(svc, voice.DeepgramSTT)
+    assert svc.model == "nova-3"
+    assert voice.services("deepgram:nova-3")["careful"].provider == "deepgram"
+    assert voice.cloud_tts_provider("dg:aura-2-thalia-en") == "deepgram"
+    assert voice.voice_title("dg:aura-2-thalia-en") == "Thalia"
