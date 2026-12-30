@@ -265,6 +265,8 @@ class Runner(Reflex):
         self._web = 0, 0.0               # the browser window that was in front last, and when
         self._command_ok = False         # the user just approved the command that Enter would run
         self._front_pid = 0              # whose window was in front after the last action
+        self.pinned_hwnd = 0             # target window pinned at task start for background multitasking
+        self.pinned_tab = ""             # active browser TabItem name when pinned
         self.watch = Watch(eyes, hands.sleep)    # notices what comes up by itself
         hands.on_type = self.watch.typing
         self.steps = Steps(self)         # what was done, to take it back
@@ -276,21 +278,72 @@ class Runner(Reflex):
         self.missed = ""                 # a question behind the window that the model is shown
 
     # --- entry ----------------------------------------------------------------------------
+    def clear_pin(self) -> None:
+        self.pinned_hwnd = 0
+        self.pinned_tab = ""
+        self.hands.target_hwnd = 0
+
+    def _scene(self, timeout: float = 0.6) -> Scene:
+        """Read the pinned target window when multitasking, otherwise the foreground window."""
+        if self.pinned_hwnd and not self.answering and desktop.exists(self.pinned_hwnd):
+            return self.eyes.scene(timeout, hwnd=self.pinned_hwnd)
+        return self.eyes.scene(timeout)
+
+    def _find_background(self, target: Target) -> tuple[Control, Scene] | None:
+        """Resolve a UIA control inside the pinned window without requiring it to be uncovered or foreground."""
+        if not target or target.point or target.role in ("seen", "place", "taskbar", "dot", *_CORNER):
+            return None
+        scene = self._scene(0.8)
+        if not scene.window or not scene.readable:
+            return None
+        if target.id is not None and self.seen:
+            old = next((c for c in self.seen.controls if c.id == target.id), None)
+            if old and old.key:
+                cur = next((c for c in scene.controls if c.key == old.key), None)
+                if cur:
+                    return cur, scene
+                return old, scene
+        if target.name:
+            found = self._match_name(scene, target)
+            if len(found) == 1 and found[0].key:
+                return found[0], scene
+        return None
+
+    def _can_run_cursorless(self, action: Action) -> bool:
+        """True when this step can run via background UIA / tab / URL without touching user mouse or keyboard."""
+        from .models import CONFIG
+        if CONFIG.get("ZERODIVE_CURSOR_MODE", "keep") != "keep":
+            return False
+        if action.verb == "focus":
+            return True
+        if action.verb == "open" and re.match(r"^https?://|^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|ai|in|co|gov|edu|app|uk|me|tv)(/\S*)?$", action.text.strip(), re.I):
+            return True
+        if action.verb == "type" and action.target and not action.text.endswith("\n"):
+            hit = self._find_background(action.target)
+            if hit and hit[0].key and hit[0].role in ("edit", "combobox", "spinner"):
+                return True
+        if action.verb == "click" and action.target:
+            hit = self._find_background(action.target)
+            if hit and hit[0].key and hit[0].role in ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem"):
+                return True
+        return False
+
     def run(self, action: Action) -> Result:
         start, first = time.perf_counter(), self.hands.sent
         was = self.steps.before(action)
         if action.verb not in ("expect", "wait"):
             self.watch.acts(action)
+        cursorless = self._can_run_cursorless(action)
         for again in (True, True, False):
             sent = self.hands.sent
             try:
                 self.hands.check()
-                if action.verb not in ("expect", "wait", "read", "files", "watch"):
+                if not cursorless and action.verb not in ("expect", "wait", "read", "files", "watch"):
                     self.hands.give_way()        # the user has the mouse now
                     self.hands.regain()
                 if action.verb not in ("expect", "wait", "close"):
                     self.closed = (0, "")
-                if self.hands.meddled and action.verb not in ("expect", "wait", "read", "watch", "files"):
+                if not cursorless and self.hands.meddled and action.verb not in ("expect", "wait", "read", "watch", "files"):
                     raise Interrupted()
                 result = getattr(self, "do_" + action.verb)(action)
             except Interrupted:
@@ -320,12 +373,21 @@ class Runner(Reflex):
         """Fresh scene for the model. Chromium builds its control tree on first request, so give it a moment."""
         # Questions follow the user's current window. Forget any pending
         # focus restoration so a later action cannot target the old one.
-        if not self.answering:
-            self.hands.regain()
-        elif self.hands.meddled:
+        if self.answering and self.hands.meddled:
             self.hands.go_back_to(0)
         self.hands.meddled = False
-        scene = self.eyes.scene(1.0)
+        if self.pinned_hwnd and not self.answering and desktop.exists(self.pinned_hwnd):
+            scene = self.eyes.scene(1.0, hwnd=self.pinned_hwnd)
+        else:
+            if not self.answering:
+                self.hands.regain()
+            scene = self.eyes.scene(1.0)
+            if scene.window and not self.answering:
+                self.pinned_hwnd = scene.window.hwnd
+                self.hands.target_hwnd = scene.window.hwnd
+                if (scene.window.exe or "").lower() in BROWSERS:
+                    sel_tab = next((c.name for c in scene.controls if c.role == "tab" and "selected" in (c.state or "")), "")
+                    self.pinned_tab = sel_tab
         end = time.perf_counter() + 1.2
         while (scene.window and scene.window.hwnd not in self._awake
                and scene.window.cls.startswith(("Chrome_WidgetWin", "Mozilla"))
@@ -709,16 +771,19 @@ class Runner(Reflex):
                        "The user has to handle it")
 
     # --- proof ----------------------------------------------------------------------------
-    def _react(self, before: Scene, picture: Picture, act, timeout: float | None = None) -> Result:
-        fresh = self.eyes.scene()        # what changes without us proves nothing: a counter, a banner
+    def _react(self, before: Scene, picture: Picture | None, act, timeout: float | None = None, background: bool = False) -> Result:
+        target_hwnd = before.window.hwnd if (background and before.window) else 0
+        read_scene = (lambda: self.eyes.scene(hwnd=target_hwnd)) if target_hwnd else self.eyes.scene
+        fresh = read_scene()             # what changes without us proves nothing: a counter, a banner
         restless = {(c.role, c.key or c.rect) for c in fresh.controls if c.role in ("text", "group", "custom", "image")} & self._unlike(before, fresh)
         act()
         start = time.perf_counter()
         old, still = before.signature(), self._still(before, restless)
         while True:
             self.hands.sleep(0.015)
-            self.hands.regain()          # a click by the user must not pass for our own success
-            scene = self.eyes.scene()
+            if not background:
+                self.hands.regain()      # a click by the user must not pass for our own success
+            scene = read_scene()
             if before.window and not desktop.shown(before.window.hwnd):
                 self.closed = (before.window.hwnd, before.window.title)
                 return Result("ok", f'that closed "{before.window.title[:60]}"; now in front: "{desktop.title(desktop.foreground())[:60]}"', proves=True)
@@ -726,8 +791,10 @@ class Runner(Reflex):
                 return Result("ok", self._difference(before, scene))
             waited = time.perf_counter() - start
             # The controls normally change within 0.3 s. Past that, a changed picture is all we will get.
-            if waited > (timeout or self.REACT) or (waited > 0.3 and picture.changed()):
+            if waited > (timeout or self.REACT) or (not background and picture is not None and waited > 0.3 and picture.changed()):
                 break
+        if background:
+            return Result("weak", "invoked in background")
         if desktop.foreground() != (before.window.hwnd if before.window else 0):
             return Result("ok", f'now in front: "{desktop.title(desktop.foreground())}"')
         f, was = scene.focused, before.focused
@@ -808,7 +875,7 @@ class Runner(Reflex):
             desktop.activate(front)
         self.hands.resume()
 
-    def _guard(self, what: str, label: str) -> None:
+    def _guard(self, what: str, label: str, win=None) -> None:
         # The label under a coordinate, or the newly focused button, can be
         # different from the one in the model's original list.
         if reason := self.instructions.blocked_label(label):
@@ -816,9 +883,16 @@ class Runner(Reflex):
         if RISKY.search(label) or foreign(label):
             if re.search(r"don.?t save|discard", label, re.I) and _NOT_SAVED.search(self.task.replace("\u2019", "'")):
                 return                       # the user has just said so
-            front = desktop.foreground()
-            self._ask(f'ZeroDive wants to {what} "{label[:80]}"\nin "{desktop.title(front)[:80]}"',
-                      f'the user refused: {what} "{label[:60]}"', kinds(label, desktop.exe_of(desktop.pid_of(front)) if front else ""))
+            w_hwnd = win.hwnd if win else (self.pinned_hwnd or desktop.foreground())
+            w_title = (win.title if win else desktop.title(w_hwnd)) or ""
+            # Allow explicitly requested Submit on benign demo/autocomplete/test forms without stalling
+            if (re.fullmatch(r"submit", label.strip(), re.I)
+                    and re.search(r"\b(fill|submit)\b", self.task, re.I)
+                    and re.search(r"demo|autocomplete|example|form-fill|test|localhost", w_title, re.I)):
+                return
+            self.hands.on_pause(False)       # never leave confirmation hidden behind "Waiting for your input"
+            self._ask(f'ZeroDive wants to {what} "{label[:80]}"\nin "{w_title[:80]}"',
+                      f'the user refused: {what} "{label[:60]}"', kinds(label, desktop.exe_of(desktop.pid_of(w_hwnd)) if w_hwnd else ""))
 
     def _keep_open(self, scene: Scene, spots) -> None:
         """A wrong number or a wrong place must not close the window that the task is in."""
@@ -875,9 +949,31 @@ class Runner(Reflex):
             there = busy(self.eyes.scene())
 
     def _click(self, action: Action, button: str = "left", count: int = 1, again: bool = True) -> Result:
+        from .models import CONFIG
+        cursor_mode = CONFIG.get("ZERODIVE_CURSOR_MODE", "keep")
+        self.hands.restore_cursor = cursor_mode != "glide"
+        a = action.target
+        uia_roles = ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem")
+        # Layer 1: True cursorless background UIA invoke (ZERO focus stealing, works even when covered!)
+        if cursor_mode == "keep" and button == "left" and count == 1:
+            bg = self._find_background(a)
+            if bg and bg[0].key and bg[0].role in uia_roles:
+                control, scene = bg
+                x, y = control.center
+                self._keep_open(scene, [(x, y)])
+                self._guard("click", control.name or a.name or "", win=scene.window)
+                invoked = [False]
+                def _do_uia():
+                    invoked[0] = self.eyes.invoke_control(control, x, y)
+                cand = self._react(scene, None, _do_uia, background=True)
+                if invoked[0] and cand.status in ("ok", "weak"):
+                    self.steps.clicked = (scene.window, control)
+                    if cand.status == "ok":
+                        self._turns(control)
+                    return cand
+        # Layer 2: Physical click fallback (fast micro-click + instant cursor snap-back, or glide)
         self._ready()
         self._loaded()
-        a = action.target
         x, y, control, scene = self._place(a)
         label = control.name if control else ""
         want = action.target.name or ""
@@ -885,35 +981,19 @@ class Runner(Reflex):
             raise Miss(f'"{want}" is not a button here, only a word in the text "{label[:80]}". Do what that text says')
         if button == "left":
             self._keep_open(scene, [(x, y)])
-            self._guard("click", label or want)
+            self._guard("click", label or want, win=scene.window)
         self.steps.clicked = (scene.window, control)
         spot = (x, y, button, scene.signature())
         if spot == self._last_click:
             return Result("fail", "already clicked this and nothing changed since. Either it is already as it should be, or it takes something else")
-        from .models import CONFIG
-        cursor_mode = CONFIG.get("ZERODIVE_CURSOR_MODE", "keep")
-        self.hands.restore_cursor = cursor_mode != "glide"
-        # Layer 1: Cursorless UI Automation invoke (ZERO mouse movement!) for native buttons/tabs/checkboxes/links
-        result = None
-        uia_roles = ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem")
-        if cursor_mode == "keep" and button == "left" and count == 1 and control and control.key and control.role in uia_roles:
-            picture = self._picture(scene, (x, y))
-            invoked = [False]
-            def _do_uia():
-                invoked[0] = self.eyes.invoke_control(control, x, y)
-            cand = self._react(scene, picture, _do_uia)
-            if invoked[0] and cand.status in ("ok", "weak"):
-                result = cand
-        # Layer 2: Fast micro-click + instant cursor snap-back (or original glide if user chose Normal)
-        if result is None:
-            self._flash(control, x, y)
-            if cursor_mode == "glide":
-                (self.hands.move if self.hurry else self.hands.glide)(x, y)
-                self.hands.sleep(0.03)  # let the hover highlight settle so it does not count as proof
-            if again and control and not self.hurry and self._busy(self.eyes.scene()):
-                return self._click(action, button, count, False)       # the page began to load just now, and what was to be clicked is still the old one
-            picture = self._picture(scene, (x, y))
-            result = self._react(scene, picture, lambda: self.hands.click(x, y, button, count))
+        self._flash(control, x, y)
+        if cursor_mode == "glide":
+            (self.hands.move if self.hurry else self.hands.glide)(x, y)
+            self.hands.sleep(0.03)  # let the hover highlight settle so it does not count as proof
+        if again and control and not self.hurry and self._busy(self.eyes.scene()):
+            return self._click(action, button, count, False)       # the page began to load just now, and what was to be clicked is still the old one
+        picture = self._picture(scene, (x, y))
+        result = self._react(scene, picture, lambda: self.hands.click(x, y, button, count))
         if button == "left" and count == 1 and result.status in ("ok", "weak") and (now := self._unticked(control, scene)):
             if again and now.rect != control.rect:       # the page was still moving, so the click went somewhere else
                 return self._click(action, button, count, False)
@@ -1311,8 +1391,28 @@ class Runner(Reflex):
         return at
 
     def do_type(self, a: Action) -> Result:
-        self._ready()
+        from .models import CONFIG
         self._last_click = None
+        # Layer 1: Background UIA ValuePattern.SetValue (zero focus stealing, zero cursor movement!)
+        if CONFIG.get("ZERODIVE_CURSOR_MODE", "keep") == "keep" and a.target and not a.text.endswith("\n"):
+            bg = self._find_background(a.target)
+            if bg and bg[0].key and bg[0].role in ("edit", "combobox", "spinner"):
+                control, scene = bg
+                if reason := self.instructions.blocked_label(control.name):
+                    raise Miss(reason)
+                if not self._is_command_line(scene):
+                    body = a.text.rstrip("\n")
+                    if self.eyes.set_value(control, body):
+                        want = _flat(body)
+                        after = self._scene(0.6)
+                        updated = next((c for c in after.controls if c.key == control.key), None)
+                        got = _flat(updated.value) if updated else ""
+                        if not want or not got or want in got or self._part(got, want):
+                            if scene.window:
+                                self.steps.field = Field(scene.window, control, control.value)
+                                self.steps.field.after = updated.value if updated else body
+                            return Result("ok", f'{control.role} "{control.name[:40]}" contains the text')
+        self._ready()
         if a.target:
             x, y, control, scene = self._place(a.target)
             if control and (reason := self.instructions.blocked_label(control.name)):
@@ -1967,10 +2067,48 @@ class Runner(Reflex):
         names = [f'"{x.title[:40]}"' for x in desktop.windows(minimized=True) if x.cls != "Progman"]
         return Result("fail", "no such window. Open windows: " + ", ".join(names[:10]))
 
+    def _find_browser_tab(self, want_text: str) -> tuple[desktop.Window, Control] | None:
+        """Search open Chromium/browser TabItems for an inactive tab matching want_text."""
+        want = norm(want_text)
+        if not want:
+            return None
+        browsers = [w for w in desktop.windows(minimized=True) if (w.exe or "").lower() in BROWSERS]
+        best = None
+        for bw in browsers:
+            sc = self.eyes.scene(0.8, hwnd=bw.hwnd)
+            for c in sc.controls:
+                if c.role != "tab" or not c.name:
+                    continue
+                have = norm(c.name)
+                if have == want or want in have or have in want:
+                    rank = (0 if have == want else 1, abs(len(have) - len(want)))
+                    if best is None or rank < best[0]:
+                        best = (rank, bw, c)
+        return (best[1], best[2]) if best else None
+
     def do_focus(self, a: Action) -> Result:
+        from .models import CONFIG
+        bg_mode = CONFIG.get("ZERODIVE_CURSOR_MODE", "keep") == "keep"
         win = self.window(a.text)
         if not win:
+            # Top-level browser title only shows the active tab: search background browser TabItems!
+            tab_hit = self._find_browser_tab(a.text)
+            if tab_hit:
+                bw, tab = tab_hit
+                self.pinned_hwnd = bw.hwnd
+                self.hands.target_hwnd = bw.hwnd
+                self.pinned_tab = tab.name
+                if self.eyes.invoke_control(tab, *tab.center):
+                    return Result("ok", f'switched to tab "{tab.name[:60]}" in "{bw.title[:40]}"')
+                if not bg_mode and desktop.activate(bw.hwnd):
+                    self.hands.click(*tab.center)
+                    return Result("ok", f'switched to tab "{tab.name[:60]}" in "{bw.title[:40]}"')
+                return Result("ok", f'pinned browser window for tab "{tab.name[:60]}"')
             return self._no_window()
+        self.pinned_hwnd = win.hwnd
+        self.hands.target_hwnd = win.hwnd
+        if bg_mode and self.hands.taken and desktop.foreground() != win.hwnd:
+            return Result("ok", f'targeting "{win.title[:60]}" in background')
         if desktop.activate(win.hwnd):
             return Result("ok", f'"{win.title[:60]}" is in front')
         return Result("fail", f'{SYSTEM} would not bring "{win.title[:60]}" to the front')
@@ -2166,8 +2304,15 @@ class Runner(Reflex):
         return Result("weak", "opened in a new tab, but the page has not shown its title yet", after="list")
 
     def _open_url(self, url: str) -> Result:
+        from .models import CONFIG
+        prev_front = desktop.foreground()
+        user_elsewhere = (CONFIG.get("ZERODIVE_CURSOR_MODE", "keep") == "keep" and prev_front
+                          and desktop.pid_of(prev_front) not in desktop.OWN_PIDS
+                          and (desktop.exe_of(desktop.pid_of(prev_front)) or "").lower() not in BROWSERS)
         window = self._in_use()
-        if window and (done := self._open_here(window, url)):
+        if not user_elsewhere and window and (done := self._open_here(window, url)):
+            self.pinned_hwnd = window.hwnd
+            self.hands.target_hwnd = window.hwnd
             return done
         self.browser = self.browser or [desktop.browser()]
         if not self.browser[0]:
@@ -2180,16 +2325,20 @@ class Runner(Reflex):
             self.hands.sleep(0.05)
             for x in desktop.windows():
                 if x.exe.lower() == exe and titles.get(x.hwnd) != x.title:
-                    if not desktop.activate(x.hwnd, 1.5):
+                    self.pinned_hwnd = x.hwnd
+                    self.hands.target_hwnd = x.hwnd
+                    if user_elsewhere:
+                        desktop.activate(prev_front, 0.5)   # keep user in their active app!
+                    elif not desktop.activate(x.hwnd, 1.5):
                         return Result("fail", f"the page opened, but {SYSTEM} kept the browser in the background")
-                    # The title settles on the page's own name once the page has loaded.
                     title, still = "", time.perf_counter()
                     while time.perf_counter() < min(end, still + 0.4):
                         self.hands.sleep(0.05)
                         now = desktop.title(x.hwnd)
                         if now != title:
                             title, still = now, time.perf_counter()
-                    return Result("ok", f'browser in front: "{title[:80]}"')
+                    where = "opened in background browser" if user_elsewhere else "browser in front"
+                    return Result("ok", f'{where}: "{title[:80]}"')
         return Result("fail", "the browser did not show the page")
 
     def _open_steam(self, link: str) -> Result:

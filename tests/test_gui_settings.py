@@ -563,3 +563,83 @@ def test_v113_entry_allows_click_edit_and_up_down():
     assert fake._editing_click is False
     # Up/Down arrows return None when entry has text so cursor moves between lines
     assert App._read_chat(fake, -1) is None
+
+
+def test_v114_background_multitasking_tab_focus_and_status_clip(monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from zerodive import app as app_mod, eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script
+
+    # Fake windows: pinned browser (hwnd=200) in background while user is working in Antigravity (hwnd=900)
+    win_edge = SimpleNamespace(hwnd=200, title="Other Tab - Microsoft Edge", exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(0, 0, 1200, 800), pid=222)
+    win_ag = SimpleNamespace(hwnd=900, title="Antigravity", exe="antigravity.exe", cls="Chrome_WidgetWin_1", rect=(400, 0, 1600, 900), pid=999)
+
+    ctrl_tel = eyes_mod.Control(id=41, role="edit", name="Telephone:", rect=(100, 400, 300, 430), value="", key=(42, 41), hwnd=200)
+    ctrl_sub = eyes_mod.Control(id=42, role="button", name="Submit", rect=(100, 450, 180, 480), value="", key=(42, 42), hwnd=200)
+    ctrl_tab = eyes_mod.Control(id=5, role="tab", name="Form Autofill Demo: Basic @autocomplete", rect=(20, 10, 220, 40), value="", key=(42, 5), hwnd=200)
+
+    state = {"tel": "", "submitted": False, "activated": [], "invoked": []}
+
+    class _FakeEyes:
+        def scene(self, timeout=0.6, hwnd=0):
+            w = win_edge if hwnd == 200 else win_ag
+            if w.hwnd == 200:
+                t_ctrl = eyes_mod.Control(id=41, role="edit", name="Telephone:", rect=(100, 400, 300, 430), value=state["tel"], key=(42, 41), hwnd=200)
+                s_ctrl = eyes_mod.Control(id=42, role="button", name="Submit", rect=(100, 450, 180, 480), value="done" if state["submitted"] else "", key=(42, 42), hwnd=200)
+                return eyes_mod.Scene(win_edge, [ctrl_tab, t_ctrl, s_ctrl], False, True, time.perf_counter())
+            return eyes_mod.Scene(win_ag, [], False, True, time.perf_counter())
+
+        def set_value(self, c, text):
+            assert c.hwnd == 200
+            state["tel"] = text
+            return True
+
+        def invoke_control(self, c, x=-1, y=-1):
+            state["invoked"].append(c.name)
+            if c.name == "Submit":
+                state["submitted"] = True
+            return True
+
+    h = hands_mod.Hands(watch_user=False)
+    # Simulate active user mouse + keyboard activity in Antigravity!
+    h._until = time.perf_counter() + 30.0
+    h._moving_until = time.perf_counter() + 30.0
+    h.meddled = True
+    monkeypatch.setitem(models.CONFIG, "ZERODIVE_CURSOR_MODE", "keep")
+    monkeypatch.setattr(runner_mod.desktop, "foreground", lambda: 900)
+    monkeypatch.setattr(runner_mod.desktop, "exists", lambda hw: hw in (200, 900))
+    monkeypatch.setattr(runner_mod.desktop, "shown", lambda hw: hw in (200, 900))
+    monkeypatch.setattr(runner_mod.desktop, "windows", lambda minimized=False: [win_ag, win_edge])
+    monkeypatch.setattr(runner_mod.desktop, "activate", lambda hw, *a, **k: state["activated"].append(hw) or True)
+    monkeypatch.setattr(runner_mod.desktop, "title", lambda hw: "Form Autofill Demo: Basic @autocomplete" if hw == 200 else "Antigravity")
+    monkeypatch.setattr(runner_mod.desktop, "pid_of", lambda hw: 222 if hw == 200 else 999)
+    monkeypatch.setattr(runner_mod.desktop, "exe_of", lambda pid: "msedge.exe" if pid == 222 else "antigravity.exe")
+
+    r = runner_mod.Runner(_FakeEyes(), h)
+    r.task = "fill up this form and then open yt and play 1st vid"
+
+    # 1. focus resolves inactive browser TabItem even though Edge's window title is "Other Tab - Microsoft Edge"
+    res_focus = r.run(script.parse('focus "Form Autofill Demo: Basic @autocomplete"'))
+    assert res_focus.status == "ok"
+    assert r.pinned_hwnd == 200
+    assert "Form Autofill Demo: Basic @autocomplete" in state["invoked"]
+    assert state["activated"] == []  # ZERO SetForegroundWindow calls!
+
+    # 2. Cursorless type #41 completes on pinned background HWND while user mouse/keyboard is active!
+    r.seen = r._scene()
+    res_type = r.run(script.parse('type #41 "555-123-4567"'))
+    assert res_type.status == "ok"
+    assert state["tel"] == "555-123-4567"
+    assert not res_type.taken  # ZERO "user took the mouse or keyboard"!
+    assert state["activated"] == []  # ZERO SetForegroundWindow calls!
+
+    # 3. Clean transition from final form field to click Submit without hanging in "Waiting for your input"!
+    res_sub = r.run(script.parse('click #42'))
+    assert res_sub.status == "ok"
+    assert state["submitted"] is True
+    assert not res_sub.taken
+    assert state["activated"] == []
+
+    # 4. Status pill text clipping never overflows available width
+    clipped = app_mod.App._clip_text("Waiting for your input to finish", 120, lambda s: len(s) * 8)
+    assert clipped.endswith("\u2026") and len(clipped) * 8 <= 120

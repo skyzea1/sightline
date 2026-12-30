@@ -411,6 +411,10 @@ class App:
         if self.dragged:
             self._go_home((self.x, self.y))
             self._save(place=list(self.home))
+        elif self.busy and self.paused and self.agent:
+            self.agent.hands.resume_now()
+            self.paused = False
+            self._show_status()
         elif not self.busy or self.waiting:
             self._type_here()
         else:
@@ -1033,6 +1037,27 @@ class App:
             desktop.take_keyboard(self.hwnd)
         self.entry.focus_set()
 
+    @staticmethod
+    def _clip_text(text: str, max_px: int, measure) -> str:
+        """Trim status pill text cleanly with ellipsis so it never collides with icons."""
+        if not text or max_px <= 0 or measure(text) <= max_px:
+            return text
+        out = text
+        while len(out) > 1 and measure(out.rstrip() + "\u2026") > max_px:
+            out = out[:-1]
+        return out.rstrip() + "\u2026"
+
+    def _fit_status_text(self, text: str) -> str:
+        try:
+            avail = self.entry_box.winfo_width() - round(10 * self.unit)
+            if avail <= 40:
+                return text
+            if not hasattr(self, "_status_font"):
+                self._status_font = tkfont.Font(root=self.root, font=font(round(15 * self.unit)))
+            return self._clip_text(text, avail, self._status_font.measure)
+        except tk.TclError:
+            return text
+
     def _show_status(self) -> None:
         """The line in the empty typing bar, and the icons."""
         on = bool(self.ear and self.ear.on)
@@ -1050,11 +1075,11 @@ class App:
         elif self.busy and self.halted:
             words, colour = "Stopping\u2026", DIM
         elif self.busy and self.panel.shown:
-            words, colour = "Paused for the settings", HOT
+            words, colour = "Paused \u00b7 Settings", HOT
         elif self.busy and self.typing:
-            words, colour = "Paused while you type\u2026", HOT
+            words, colour = "Paused \u00b7 Typing\u2026", HOT
         elif self.busy and self.paused:
-            words, colour = "Waiting for your input to finish", HOT
+            words, colour = "Paused \u00b7 Click to resume", HOT
         elif self.busy and self.timer:
             words, colour = self.timer, BLUE
         elif self.busy:
@@ -1066,8 +1091,9 @@ class App:
         if self.entry.get():
             self.status.place_forget()
         else:
-            self.status.configure(text=words, fg=colour)
-            self.status.place(x=2, y=0, relheight=1, relwidth=1)
+            words = self._fit_status_text(words)
+            self.status.configure(text=words, fg=colour, cursor="hand2" if (self.busy and self.paused) else "xterm")
+            self.status.place(x=2, y=0, relheight=1, relwidth=1, width=-round(6 * self.unit))
 
     def _animate(self) -> None:
         """While ZeroDive listens, the microphone becomes a wave that moves with your voice."""
@@ -2337,6 +2363,8 @@ class App:
 
     def _run(self, task: str, during: str = "", sentence=None, spoken: bool = False) -> None:
         self.doing = f"{during} ... {task}"[-6000:] if during and not Instructions.read(task).replace else task
+        if self.agent:
+            self.agent.runner.clear_pin()
         def begin():
             self.busy, self.timer = True, ""
             if self.draft:                         # the user is still writing the next request: they keep the keyboard

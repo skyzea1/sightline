@@ -65,6 +65,7 @@ class Hands:
         self._resting: tuple[int, int] | None = None            # where the user's pointer was before our click
         self.restore_cursor: bool = True                        # return pointer immediately after clicking
         self._own_warp_until: float = 0.0                       # ignore cursor delta briefly after our own snap-back
+        self.target_hwnd: int = 0                               # pinned background target window (multitasking)
         if watch_user:
             threading.Thread(target=self._watch, daemon=True).start()
 
@@ -130,14 +131,20 @@ class Hands:
                 if held:
                     # The user may press our own buttons while we work.
                     if not self._held:
-                        own = desktop.pid_of(desktop.root_at(*desktop.cursor())) in desktop.OWN_PIDS
-                        if not own:
+                        clicked_root = desktop.root_at(*desktop.cursor())
+                        own = desktop.pid_of(clicked_root) in desktop.OWN_PIDS
+                        other_app = bool(self.target_hwnd and clicked_root and clicked_root != self.target_hwnd)
+                        if not own and not other_app:
                             self.meddled, self._lost = True, self._lost or self._front
+                        elif not own and other_app:
+                            self._lost = self._lost or self.target_hwnd
                     self._touch(self.AFTER_BAR if own else self.AFTER_USING)
                     self._click_time = time.perf_counter()
                 elif self._user_types():
                     own = bool(front) and desktop.pid_of(front) in desktop.OWN_PIDS      # a new request, in our own bar
-                    self.meddled = self.meddled or not own
+                    other_app = bool(self.target_hwnd and front and front != self.target_hwnd)
+                    if not own and not other_app:
+                        self.meddled = True
                     self._touch(self.AFTER_BAR if own else self.AFTER_USING)
                 elif not self._lost and desktop.pid_of(front) not in desktop.OWN_PIDS:
                     self._front = front
@@ -148,6 +155,13 @@ class Hands:
     # --- the user comes first ---------------------------------------------------------------
     def _touch(self, seconds: float) -> None:
         self._until = max(self._until, time.perf_counter() + seconds)
+
+    def resume_now(self) -> None:
+        """User clicked Resume on the status pill: release any input wait immediately."""
+        with self._lock:
+            self._until = 0.0
+            self._moving_until = 0.0
+            self.meddled = False
 
     def _notice(self) -> None:
         """Call it with the lock held. The pointer is not where ZeroDive left it: the user is moving the mouse."""
@@ -216,7 +230,8 @@ class Hands:
     def regain(self) -> None:
         """If the user clicked into another program meanwhile, go back to the window ZeroDive was working in."""
         self._resting = None
-        if not self._lost:
+        if not self._lost or self.target_hwnd:
+            self._lost, self._same_app = 0, False
             return
         self.give_way()
         lost = self._lost

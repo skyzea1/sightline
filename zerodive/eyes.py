@@ -156,9 +156,16 @@ def _reader(conn) -> None:
             return default
         return default if v is None or not isinstance(v, (str, int, float, bool, tuple)) else v
 
+    last_els: dict[int, dict[tuple, object]] = {}
+
     def walk(hwnd: int, limit: int, out: list, whole: bool = False) -> bool:
         """`whole`: also what is scrolled out of sight."""
         root = uia.ElementFromHandleBuildCache(hwnd, cache)
+        el_map: dict[tuple, object] = {}
+        last_els[hwnd] = el_map
+        if len(last_els) > 6:
+            for old_h in list(last_els)[:-6]:
+                last_els.pop(old_h, None)
         stack, seen = [root], 0
         while stack:
             el = stack.pop()
@@ -187,10 +194,13 @@ def _reader(conn) -> None:
             value = "(password)" if get(el, 30019) else str(get(el, 30045, "") or "")
             if role == "progress" and "%" not in value and get(el, 30050):       # a bar, and how far it is
                 value = f"{100 * (get(el, 30047) or 0) / get(el, 30050):.0f}%"
+            el_key = tuple(get(el, 30000, ()) or ())
+            if el_key:
+                el_map[el_key] = el
             out.append(dict(role=role, name=(el.CachedName or "").strip(), rect=(r.left, r.top, r.right, r.bottom),
                             value=value, state=state, enabled=bool(el.CachedIsEnabled),
                             focused=bool(el.CachedHasKeyboardFocus), auto_id=el.CachedAutomationId or "",
-                            key=tuple(get(el, 30000, ()) or ()), hwnd=hwnd))
+                            key=el_key, hwnd=hwnd))
         return False
 
     def inside(key: tuple, spots: list) -> tuple | None:
@@ -211,24 +221,31 @@ def _reader(conn) -> None:
                 continue
         return None
 
+    def _resolve_el(hwnd: int, key: tuple, x: int = -1, y: int = -1):
+        """O(1) cached lookup first (works on background/occluded windows!), ElementFromPoint fallback only when visible."""
+        if key:
+            if hwnd and key in last_els.get(hwnd, {}):
+                return last_els[hwnd][key]
+            for m in last_els.values():
+                if key in m:
+                    return m[key]
+        if x >= 0 and y >= 0:
+            try:
+                el = uia.ElementFromPoint(U.tagPOINT(x, y))
+                up = uia.ControlViewWalker
+                for _ in range(6):
+                    if not el:
+                        break
+                    if not key or tuple(el.GetRuntimeId() or ()) == key:
+                        return el
+                    el = up.GetParentElement(el)
+            except Exception:
+                pass
+        return None
+
     def invoke_el(hwnd: int, key: tuple, x: int, y: int) -> bool:
-        """Activate a native UIA control via COM patterns without moving the mouse cursor."""
-        target = None
-        try:
-            el = uia.ElementFromPoint(U.tagPOINT(x, y))
-            up = uia.ControlViewWalker
-            for _ in range(8):
-                if not el:
-                    break
-                if key and tuple(el.GetRuntimeId() or ()) == key:
-                    target = el
-                    break
-                if not key:
-                    target = el
-                    break
-                el = up.GetParentElement(el)
-        except Exception:
-            target = None
+        """Activate a native UIA control via COM patterns without moving the mouse or stealing focus."""
+        target = _resolve_el(hwnd, key, x, y)
         if target is None:
             return False
         for pid, iface, method in (
@@ -247,6 +264,25 @@ def _reader(conn) -> None:
                 continue
         return False
 
+    def set_value_el(hwnd: int, key: tuple, text: str) -> bool:
+        """Set a text field value directly in the background via UIA ValuePattern / LegacyIAccessible."""
+        target = _resolve_el(hwnd, key)
+        if target is None:
+            return False
+        for pid, iface in (
+            (10002, U.IUIAutomationValuePattern),
+            (10018, U.IUIAutomationLegacyIAccessiblePattern),
+        ):
+            try:
+                pat = target.GetCurrentPatternAs(pid, iface._iid_)
+                if pat:
+                    p = pat.QueryInterface(iface)
+                    p.SetValue(text)
+                    return True
+            except Exception:
+                continue
+        return False
+
     while True:
         try:
             token, hwnds, limit, _ = conn.recv()
@@ -255,6 +291,10 @@ def _reader(conn) -> None:
         if isinstance(limit, tuple) and limit and limit[0] == "invoke":
             _, ihwnd, ikey, ix, iy = limit
             conn.send((token, invoke_el(ihwnd, ikey, ix, iy), False, True))
+            continue
+        if isinstance(limit, tuple) and limit and limit[0] == "set_value":
+            _, shwnd, skey, stext = limit
+            conn.send((token, set_value_el(shwnd, skey, stext), False, True))
             continue
         if isinstance(limit, tuple):             # not a list of controls, but where one of them can be clicked
             conn.send((token, inside(*limit), False, True))
@@ -549,11 +589,18 @@ class Eyes:
     def close(self) -> None:
         self.reader.close()
 
-    def invoke_control(self, c: Control, x: int, y: int) -> bool:
-        """Activate a native UIA control without moving the mouse cursor (Windows only)."""
+    def invoke_control(self, c: Control, x: int = -1, y: int = -1) -> bool:
+        """Activate a native UIA control in the background without moving the mouse or stealing focus."""
         if MAC or not c or not c.key:
             return False
-        got = self.reader.read([], 0.25, ("invoke", c.hwnd, c.key, x, y))
+        got = self.reader.read([], 0.4, ("invoke", c.hwnd, c.key, x, y))
+        return bool(got and got[0])
+
+    def set_value(self, c: Control, text: str) -> bool:
+        """Set a text field value in the background via UIA ValuePattern (no focus stealing)."""
+        if MAC or not c or not c.key:
+            return False
+        got = self.reader.read([], 0.4, ("set_value", c.hwnd, c.key, text))
         return bool(got and got[0])
 
     def spot(self, c: Control) -> tuple[int, int] | None:

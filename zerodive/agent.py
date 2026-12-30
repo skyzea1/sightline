@@ -829,6 +829,7 @@ class Agent:
         self.runner.instructions = Instructions()
         self.runner.allowed.clear()
         self.runner.steps.clear()
+        self.runner.clear_pin()
 
     @property
     def _pursuing(self) -> bool:
@@ -1725,18 +1726,19 @@ class Agent:
                     # desktop. Never let this exemption carry over to a click.
                     answer = (action.verb in ("done", "show", "say", "read", "look", "goal", "todo", "finished") and not acted
                               and self.runner.answering)
+                    bg_ok = self.runner._can_run_cursorless(action)
                     if not answer and check_draft and scene.taken and time.perf_counter() - scene.taken > 1 and (
-                            image or scene.signature() != self.eyes.scene().signature()):
+                            image or scene.signature() != self.runner._scene().signature()):
                         note = "The observation may have changed during speech. Recheck the final request against this new screen."
                         want_image = bool(image)
                         break
                     if not answer:
                         check_draft = False
-                    if not answer and getattr(self.hands, "meddled", False):
+                    if not answer and not bg_ok and getattr(self.hands, "meddled", False):
                         note, settle = "The user clicked or typed after this observation. The rest of the plan was discarded. Recheck their changes before continuing.", True
                         self._write(interrupted="user input")
                         break
-                    if pending and action.verb not in ("goal", "todo", "finished"):
+                    if pending and not bg_ok and action.verb not in ("goal", "todo", "finished"):
                         if action.verb in ACTING or action.verb in ("done", "show", "say"):
                             check = "answer" if action.verb == "done" and (answer or not self.out.actions) else action.verb
                             late = pending.stale(check, self._spots(action, scene))
@@ -2176,7 +2178,7 @@ class Agent:
         """Ask only this one thing, with a fresh picture of the window."""
         if self.live:
             self.live.pace(self.hands.sleep)
-        scene, model = self.eyes.scene(), self.model
+        scene, model = self.runner._scene(), self.model
         if not scene.window:
             return None
         data, size, rect = self.eyes.screen.jpeg(scene.window.rect)
