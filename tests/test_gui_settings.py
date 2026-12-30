@@ -833,6 +833,7 @@ def test_v116_dpapi_secrets_ghost_cursor_and_release_notes(tmp_path, monkeypatch
         ghost=lambda rect, kind="click", x=None, y=None: ghost_events.append((kind, rect, x, y)),
         flash=lambda rect: None,
         marks=lambda items: None,
+        trail=lambda x, y: None,
     )
     win = SimpleNamespace(hwnd=500, title="Form Autofill Demo", exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(0, 0, 1000, 700), pid=555)
     c_edit = eyes_mod.Control(id=10, role="edit", name="Name:", rect=(100, 100, 300, 130), value="", key=(9, 10), hwnd=500)

@@ -39,7 +39,10 @@ def test_a_key_is_saved_without_touching_the_rest(monkeypatch, tmp_path):
     monkeypatch.setattr(models, "CONFIG", {})
     models.save_env("GROQ_API_KEY", " new \n")
     models.save_env("OPENAI_API_KEY", "x")
-    assert env.read_text(encoding="utf-8").splitlines() == ["# note", "GROQ_API_KEY=new", "ZERODIVE_VISION=never", "OPENAI_API_KEY=x"]
+    from zerodive import secrets
+    assert env.read_text(encoding="utf-8").splitlines() == ["# note", "ZERODIVE_VISION=never"]
+    assert models.CONFIG["GROQ_API_KEY"] == "new" and models.CONFIG["OPENAI_API_KEY"] == "x"
+    assert secrets.load_vault(secrets.vault_for(env)) == {"GROQ_API_KEY": "new", "OPENAI_API_KEY": "x"}
     for wrong in ("", "two words", "a\nB=c"):
         try:
             models.save_env("GROQ_API_KEY", wrong)
