@@ -1,0 +1,113 @@
+//! Own the tray icon and thread hotkeys on a separate message pump.
+use super::*;
+use windows::{core::w,Win32::{System::Threading::CreateMutexW,UI::{Input::KeyboardAndMouse::*,Shell::*}}};
+use std::sync::mpsc;
+
+pub enum Event { Toggle, Show, Settings, NewChat, Quit, Stop, Mic, Prompt }
+const TRAY:u32=WM_APP+101;
+const RESTORE:u32=WM_APP+102;
+const EXIT:u32=WM_APP+103;
+const TITLE:windows::core::PCWSTR=w!("Sightline.Mirage.Tray");
+
+pub struct Shell{
+    pub events:mpsc::Receiver<Event>,
+    window:isize,
+    mutex:HANDLE,
+}
+impl Drop for Shell{
+    fn drop(&mut self){unsafe{
+        let _=PostMessageW(Some(HWND(self.window as _)),EXIT,WPARAM(0),LPARAM(0));
+        let _=CloseHandle(self.mutex);
+    }}
+}
+
+fn icon()->Result<HICON>{
+    let bytes=include_bytes!("../../../sightline/sightline.ico");
+    for record in bytes[6..].chunks_exact(16).take(u16::from_le_bytes([bytes[4],bytes[5]]) as usize){
+        if record[0]==32||record[0]==16{
+            let size=u32::from_le_bytes(record[8..12].try_into()?) as usize;
+            let start=u32::from_le_bytes(record[12..16].try_into()?) as usize;
+            return Ok(unsafe{CreateIconFromResourceEx(&bytes[start..start+size],true,0x30000,16,16,LR_DEFAULTCOLOR)?})
+        }
+    }
+    anyhow::bail!("missing tray icon")
+}
+
+fn menu(h:HWND)->Result<Option<Event>>{
+    unsafe{
+        let mut p=POINT::default();
+        GetCursorPos(&mut p)?;
+        let m=CreatePopupMenu()?;
+        for (i,label) in [w!("Show / Hide Sightline"),w!("Settings"),w!("New chat"),w!("Quit Sightline")].into_iter().enumerate(){
+            AppendMenuW(m,MF_STRING,i+1,label)?;
+        }
+        let cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,None,h,None).0;
+        DestroyMenu(m)?;
+        Ok(match cmd{1=>Some(Event::Toggle),2=>Some(Event::Settings),3=>Some(Event::NewChat),4=>Some(Event::Quit),_=>None})
+    }
+}
+
+impl Shell{
+    pub fn start()->Result<Option<Self>>{
+        let mutex=unsafe{CreateMutexW(None,false,w!("Local\\SightlineSingleInstance"))?};
+        if unsafe{GetLastError()}==ERROR_ALREADY_EXISTS{
+            unsafe{
+                CloseHandle(mutex)?;
+                let h=FindWindowW(w!("STATIC"),TITLE)?;
+                PostMessageW(Some(h),RESTORE,WPARAM(0),LPARAM(0))?;
+            }
+            return Ok(None)
+        }
+        let (tx,events)=mpsc::channel();
+        let (ready,rx)=mpsc::channel();
+        std::thread::spawn(move||{
+            if let Err(e)=pump(tx,&ready){let _=ready.send(Err(e));}
+        });
+        let window=match rx.recv()?{Ok(h)=>h,Err(e)=>{unsafe{CloseHandle(mutex)?;}return Err(e)}};
+        Ok(Some(Self{events,window,mutex}))
+    }
+}
+
+fn pump(tx:mpsc::Sender<Event>,ready:&mpsc::Sender<Result<isize>>)->Result<()>{
+    unsafe{
+        let h=CreateWindowExW(WS_EX_TOOLWINDOW,w!("STATIC"),TITLE,WS_POPUP,0,0,0,0,None,None,None,None)?;
+        RegisterHotKey(Some(h),1,MOD_SHIFT|MOD_NOREPEAT,0x1b)?;
+        RegisterHotKey(Some(h),2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,0x47)?;
+        RegisterHotKey(Some(h),3,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,0x47)?;
+        let mut data=NOTIFYICONDATAW{cbSize:size_of::<NOTIFYICONDATAW>() as u32,hWnd:h,uID:1,uFlags:NIF_ICON|NIF_MESSAGE|NIF_TIP,uCallbackMessage:TRAY,hIcon:icon()?,..Default::default()};
+        for (slot,c) in data.szTip.iter_mut().zip("Sightline".encode_utf16()){*slot=c;}
+        Shell_NotifyIconW(NIM_ADD,&data).ok()?;
+        let _=ready.send(Ok(h.0 as isize));
+        let mut msg=MSG::default();
+        while GetMessageW(&mut msg,None,0,0).0>0{
+            let event=match msg.message{
+                EXIT=>break,
+                RESTORE=>Some(Event::Show),
+                WM_HOTKEY=>match msg.wParam.0{1=>Some(Event::Stop),2=>Some(Event::Mic),3=>Some(Event::Prompt),_=>None},
+                TRAY=>match msg.lParam.0 as u32{WM_LBUTTONUP=>Some(Event::Toggle),WM_RBUTTONUP=>menu(h).ok().flatten(),_=>None},
+                _=>{DispatchMessageW(&msg);None}
+            };
+            if let Some(e)=event && tx.send(e).is_err(){break}
+        }
+        let _=Shell_NotifyIconW(NIM_DELETE,&data);
+        let _=DestroyIcon(data.hIcon);
+        DestroyWindow(h)?;
+    }
+    Ok(())
+}
+
+/// Keep the chat card interactive without activating it.
+pub fn chat_style(id:isize)->Result<()>{
+    let h=HWND(id as _);
+    unsafe{
+        let ex=GetWindowLongW(h,GWL_EXSTYLE) as u32;
+        SetWindowLongW(h,GWL_EXSTYLE,((ex|WS_EX_NOACTIVATE.0|WS_EX_TOOLWINDOW.0)&!WS_EX_TRANSPARENT.0) as i32);
+        SetWindowPos(h,None,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_FRAMECHANGED)?;
+    }
+    Ok(())
+}
+#[test]
+fn embedded_icon_is_loadable()->Result<()>{
+    unsafe{DestroyIcon(icon()?)?;}
+    Ok(())
+}
