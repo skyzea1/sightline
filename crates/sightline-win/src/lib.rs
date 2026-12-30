@@ -2,8 +2,8 @@
 #![cfg(windows)]
 mod capture;
 pub mod input;
-pub mod pointer;
 pub mod overlay;
+pub mod pointer;
 pub mod shell;
 mod uia;
 use anyhow::{Result, ensure};

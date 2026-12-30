@@ -229,7 +229,7 @@ impl App {
     }
     fn ask(&mut self, text: &str, p: Pending) {
         self.pending = Some(p);
-        self.card.set_confirmation(text.into());
+        self.card.set_confirmation(self.settings.redact(text).into());
         self.menu("Chat");
     }
     fn respond(&mut self, allow: bool) -> Result<()> {
@@ -294,7 +294,7 @@ impl App {
             "escape" | "stop" if self.bar.get_busy() => {
                 self.bridge.stop.store(true, Ordering::Release);
                 self.respond(false)?;
-                self.busy("");
+                self.busy("Stopping…");
             }
             "back" | "escape" => {
                 if matches!(self.page.as_str(), "Chat" | "Settings") {
@@ -394,8 +394,7 @@ impl App {
             }
             Update::Voice(s) => {
                 self.busy("");
-                self.bar.set_prompt(s.into());
-                self.bar.invoke_edit();
+                if !self.bridge.stop.load(Ordering::Acquire){self.submit(s)?;}
             }
             Update::Error(s) => {
                 self.busy("");
@@ -472,19 +471,24 @@ impl App {
         }
         self.check_popup();
         // winit can create or replace the HWND after show() or a DPI transition.
-        for window in [self.card.window(),self.pop.window()]{
-            if window.is_visible(){
-                let id=handle(window);
-                if id!=0{
-                    use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW,GWL_EXSTYLE,WS_EX_NOACTIVATE,WS_EX_TRANSPARENT};
-                    let ex=unsafe{GetWindowLongW(HWND(id as _),GWL_EXSTYLE)}as u32;
-                    if ex&WS_EX_NOACTIVATE.0==0||ex&WS_EX_TRANSPARENT.0!=0{chat_style(id)?;}
+        for window in [self.card.window(), self.pop.window()] {
+            if window.is_visible() {
+                let id = handle(window);
+                if id != 0 {
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        GWL_EXSTYLE, GetWindowLongW, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+                    };
+                    let ex = unsafe { GetWindowLongW(HWND(id as _), GWL_EXSTYLE) } as u32;
+                    if ex & WS_EX_NOACTIVATE.0 == 0 || ex & WS_EX_TRANSPARENT.0 != 0 {
+                        chat_style(id)?;
+                    }
                 }
             }
         }
         let dims = (
             self.bar.window().size().height,
-            self.card.window().size().width,self.card.window().size().height,
+            self.card.window().size().width,
+            self.card.window().size().height,
         );
         if self.geometry != dims {
             self.geometry = dims;

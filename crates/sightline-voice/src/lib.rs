@@ -20,7 +20,7 @@ fn host() -> Result<cpal::Host> {
     Ok(cpal::host_from_id(cpal::HostId::Wasapi)?)
 }
 
-pub fn record(vad: &mut Vad, stopped: impl Fn() -> bool) -> Result<Vec<f32>> {
+pub fn record(vad: &mut Vad, timeout:Duration, stopped: impl Fn() -> bool) -> Result<Vec<f32>> {
     let device = host()?.default_input_device().context("no microphone")?;
     let supported = device.default_input_config()?;
     let config = supported.config();
@@ -53,7 +53,7 @@ pub fn record(vad: &mut Vad, stopped: impl Fn() -> bool) -> Result<Vec<f32>> {
     let mut quiet = 0;
     let mut phase = 0;
     let mut voiced = 0;
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + timeout;
     while !stopped() && std::time::Instant::now() < deadline {
         let Ok(samples) = rx.recv_timeout(Duration::from_millis(100)) else {
             continue;

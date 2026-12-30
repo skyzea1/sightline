@@ -32,7 +32,6 @@ jobs:
           restore-keys: rust-windows-x64-nodebug-
       - name: Review formatting and lockfile changes
         run: |
-          cargo fetch --target x86_64-pc-windows-msvc
           cargo fmt --all
           python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines(); [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith(('.rs','.lock'))]"
       - run: cargo test --workspace
@@ -41,6 +40,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Smoke test native assets and CLI
+        if: ${{ !cancelled() }}
         run: |
           cargo build --bin sightline
           if ($LASTEXITCODE) { throw "Could not build Sightline" }
@@ -49,6 +49,7 @@ jobs:
           if ($proc.ExitCode -or !(Test-Path $out)) { throw "Self-test failed" }
           Get-Content $out
       - name: Inspect isolated Slint surfaces
+        if: ${{ !cancelled() }}
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "surfaces"
           $p = Start-Process .\target\debug\sightline.exe -ArgumentList "--ui-test", $dir -PassThru
