@@ -1238,6 +1238,7 @@ def test_v207_bg_scroll_drag_open_wait_and_glow(monkeypatch):
         def sleep(self, s): time.sleep(s)
         def drag(self, *a, **k): raise AssertionError("Must not steal real mouse for drag in Strict mode")
     class _FakeOverlay:
+        def trail(self, *a, **k): pass
         def ghost(self, *a, **k): pass
         def glow(self, hwnd): glow_calls.append(hwnd)
         def ghost_done(self): glow_calls.append(0)
