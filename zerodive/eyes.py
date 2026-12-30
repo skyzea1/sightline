@@ -211,11 +211,59 @@ def _reader(conn) -> None:
                 continue
         return None
 
+    def invoke_el(hwnd: int, key: tuple, x: int, y: int) -> bool:
+        """Activate a native UIA control via COM patterns without moving the mouse cursor."""
+        target = None
+        try:
+            el = uia.ElementFromPoint(U.tagPOINT(x, y))
+            up = uia.ControlViewWalker
+            for _ in range(8):
+                if not el:
+                    break
+                if key and tuple(el.GetRuntimeId() or ()) == key:
+                    target = el
+                    break
+                if not key:
+                    target = el
+                    break
+                el = up.GetParentElement(el)
+        except Exception:
+            target = None
+        if target is None and hwnd and key:
+            try:
+                root = uia.ElementFromHandle(hwnd)
+                if root:
+                    cond = uia.CreatePropertyCondition(30000, list(key))
+                    target = root.FindFirst(4, cond)
+            except Exception:
+                target = None
+        if target is None:
+            return False
+        for pid, iface, method in (
+            (10000, U.IUIAutomationInvokePattern, "Invoke"),
+            (10015, U.IUIAutomationTogglePattern, "Toggle"),
+            (10010, U.IUIAutomationSelectionItemPattern, "Select"),
+            (10005, U.IUIAutomationExpandCollapsePattern, "Expand"),
+        ):
+            try:
+                pat = target.GetCurrentPatternAs(pid, iface._iid_)
+                if pat:
+                    p = pat.QueryInterface(iface)
+                    getattr(p, method)()
+                    return True
+            except Exception:
+                continue
+        return False
+
     while True:
         try:
             token, hwnds, limit, _ = conn.recv()
         except (EOFError, OSError):
             return
+        if isinstance(limit, tuple) and limit and limit[0] == "invoke":
+            _, ihwnd, ikey, ix, iy = limit
+            conn.send((token, invoke_el(ihwnd, ikey, ix, iy), False, True))
+            continue
         if isinstance(limit, tuple):             # not a list of controls, but where one of them can be clicked
             conn.send((token, inside(*limit), False, True))
             continue
@@ -232,7 +280,10 @@ def _reader(conn) -> None:
 class ControlReader:
     def __init__(self):
         self._token = 0
-        self._start()
+        self._conn = None
+        self._proc = None
+        self._ready = False
+        self._busy_since = 0.0
 
     def _start(self) -> None:
         if MAC:
@@ -248,9 +299,15 @@ class ControlReader:
         self._busy_since = 0.0
 
     def close(self) -> None:
-        self._proc.terminate()
+        if self._proc is not None:
+            self._proc.terminate()
+            self._proc = None
+            self._conn = None
+            self._ready = False
 
     def _wait_ready(self) -> None:
+        if self._proc is None:
+            self._start()
         if not self._ready:
             if not self._conn.poll(20):
                 raise RuntimeError("the control reader did not start")
@@ -299,6 +356,12 @@ class Screen:
         self.covered = lambda: []                # where our own bar is, in screen pixels
         import mss
         self._mss = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+        self._cam_tried = False
+
+    def _ensure_cam(self) -> None:
+        if self._cam_tried:
+            return
+        self._cam_tried = True
         if not MAC and len(self._mss.monitors) == 2:  # one real monitor: the fast path covers everything
             try:
                 import dxcam
@@ -306,7 +369,13 @@ class Screen:
             except Exception:
                 self._cam = None
 
+    def release_buffers(self) -> None:
+        """Drop cached uncompressed RGB frames when idle to free 15-40 MB of RAM."""
+        self._last = None
+        self.shown = None
+
     def frame(self) -> np.ndarray:
+        self._ensure_cam()
         if self._cam is not None:
             try:
                 new = self._cam.grab()
@@ -487,6 +556,13 @@ class Eyes:
 
     def close(self) -> None:
         self.reader.close()
+
+    def invoke_control(self, c: Control, x: int, y: int) -> bool:
+        """Activate a native UIA control without moving the mouse cursor (Windows only)."""
+        if MAC or not c or not c.key:
+            return False
+        got = self.reader.read([], 0.8, ("invoke", c.hwnd, c.key, x, y))
+        return bool(got and got[0])
 
     def spot(self, c: Control) -> tuple[int, int] | None:
         """Where a link can be clicked. One that goes on in the next line has a box around both lines, and in the middle of that lies something else."""

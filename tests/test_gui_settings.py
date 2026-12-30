@@ -416,3 +416,30 @@ def test_version_rollover_policy():
     assert updater.next_version("v1.9.9") == "v2.0.0"
     assert updater.next_version("v3.9.9") == "v4.0.0"
     assert updater.next_version("v9.9.9") == "v10.0.0"
+
+
+def test_v110_lazy_ram_and_cursor_restore(monkeypatch):
+    from zerodive import eyes, hands, overlay
+
+    # 1. Overlay and ControlReader must NOT spawn child processes on __init__ (0 idle RAM)
+    ov = overlay.Overlay()
+    assert ov._proc is None
+    ov.trail(10, 20)
+    assert ov._proc is None  # trail alone does not spawn overlay process
+    ov.close()
+
+    cr = eyes.ControlReader()
+    assert cr._proc is None
+    cr.close()
+
+    # 2. Screen does not eagerly create dxcam on __init__ and release_buffers clears frames
+    sc = eyes.Screen()
+    assert sc._cam is None and not sc._cam_tried
+    sc._last = object()
+    sc.shown = object()
+    sc.release_buffers()
+    assert sc._last is None and sc.shown is None
+
+    # 3. Hands restores cursor by default (does not strand mouse pointer after clicks)
+    h = hands.Hands(watch_user=False)
+    assert h.restore_cursor is True

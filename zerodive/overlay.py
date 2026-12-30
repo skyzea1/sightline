@@ -243,43 +243,65 @@ def _overlay(conn) -> None:
 
 
 class Overlay:
+    """Lazy-spawned screen overlay: uses 0 MB RAM until marks/flash are actually needed."""
+
     def __init__(self):
-        ctx = mp.get_context("spawn")
-        self._conn, child = ctx.Pipe()
-        self._proc = ctx.Process(target=_overlay, args=(child,), daemon=True)
-        self._proc.start()
-        child.close()
-        desktop.OWN_PIDS.add(self._proc.pid)
+        self._conn = None
+        self._proc = None
         self.hwnd = 0
         self._last: list = []
         self._lock = threading.Lock()        # words may be written while a task moves the pointer
 
-    def ready(self, timeout: float = 30) -> bool:      # the first start on a slow computer takes more than 10
+    def _ensure(self) -> bool:
+        with self._lock:
+            if self._proc is not None and self._proc.is_alive():
+                return True
+            ctx = mp.get_context("spawn")
+            self._conn, child = ctx.Pipe()
+            self._proc = ctx.Process(target=_overlay, args=(child,), daemon=True)
+            self._proc.start()
+            child.close()
+            desktop.OWN_PIDS.add(self._proc.pid)
+            self.hwnd = 0
+            return True
+
+    def ready(self, timeout: float = 30) -> bool:
+        if self._conn is None:
+            return True                      # lazy mode: starts on first drawing
         if not self.hwnd and self._conn.poll(timeout):
             self.hwnd = self._conn.recv()
         return bool(self.hwnd)
 
-    def _send(self, kind: str, value=None) -> None:
+    def _send(self, kind: str, value=None, spawn: bool = False) -> None:
+        if self._proc is None:
+            if not spawn:
+                return
+            self._ensure()
         try:
             with self._lock:
-                self._conn.send((kind, value))
+                if self._conn is not None:
+                    self._conn.send((kind, value))
         except OSError:
             pass  # drawing is a courtesy; never let it break an action
 
     def marks(self, items: list[Drawing]) -> None:
         if items != self._last:
             self._last = items
-            self._send("marks", items)
+            self._send("marks", items, spawn=bool(items))
 
     def trail(self, x: int, y: int) -> None:
-        """ZeroDive has just moved the pointer there."""
-        self._send("trail", (x, y))
+        """ZeroDive has just moved the pointer there (only drawn if overlay is already active)."""
+        self._send("trail", (x, y), spawn=False)
 
     def flash(self, rect: Rect) -> None:
-        self._send("flash", rect)
+        self._send("flash", rect, spawn=False)
 
     def close(self) -> None:
+        if self._proc is None:
+            return
         self._send("quit")
         self._proc.join(1)
         if self._proc.is_alive():
             self._proc.terminate()
+        self._proc = None
+        self._conn = None

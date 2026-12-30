@@ -553,6 +553,10 @@ class Panel:
         loc_disp = f"{in_ram} in RAM" if in_ram else (f"{tot_mb:.0f} MB on disk" if tot_mb >= 1 else "Not downloaded")
         y = self._row(c, y, "adv-local", "Local models (STT & TTS)", self.local_models, loc_disp, mark=NEXT,
                       info="Inspect RAM & disk usage of local Moonshine STT and Kokoro TTS models, unload them from RAM immediately, or delete them from disk.")
+        cur_labels = {"keep": "Keep mine (UIA + snap)", "snap": "Snap-back only", "glide": "Normal (glide)"}
+        cur = CONFIG.get("ZERODIVE_CURSOR_MODE", "keep")
+        y = self._row(c, y, "adv-cursor", "Mouse cursor", lambda: self._cycle_env("ZERODIVE_CURSOR_MODE", ("keep", "snap", "glide"), "keep"), cur_labels.get(cur, cur),
+                      info="Keep mine (default): clicks native buttons/tabs/checkboxes via UI Automation without moving your mouse, and snaps your cursor right back after visual clicks. Snap-back only: skips UIA invoke. Normal: visible animated glide.")
         y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
                       info="Click to toggle On/Off. Shows compact turns/steps, tok/s, token usage, cache hit %, and context usage ring at the bottom of the card.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),

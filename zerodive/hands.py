@@ -62,7 +62,8 @@ class Hands:
         self.hold = lambda: False        # the settings are open, so the user needs the mouse and keyboard
         self._their_esc = False          # an Esc that was meant for the settings is still down
         self.on_type = lambda: None      # the runner looks whether another window took the keyboard
-        self._resting: tuple[int, int] | None = None            # where the user's pointer was on our bar
+        self._resting: tuple[int, int] | None = None            # where the user's pointer was before our click
+        self.restore_cursor: bool = True                        # return pointer immediately after clicking
         if watch_user:
             threading.Thread(target=self._watch, daemon=True).start()
 
@@ -310,17 +311,19 @@ class Hands:
         self.sent += 1
         with self.aside(*points), self._lock:
             now = desktop.cursor()         # before the pointer is held somewhere else
-            self._resting = now if self.on_bar(*now) else None
+            self._resting = now if (self.restore_cursor or self.on_bar(*now)) else None
             try:
                 with keys.pinned(*points[0]):
                     yield
                 self.last_input_at = time.perf_counter()
             finally:
                 if self._resting:
-                    time.sleep(0.05)     # the program must have received the click first
+                    time.sleep(0.025)    # let target app process click before snapping cursor back
                     keys.warp(*self._resting)
+                    self._known = self._resting
                     self._resting = None
-                self._known = desktop.cursor()
+                else:
+                    self._known = desktop.cursor()
 
     # --- actions --------------------------------------------------------------------------
     def click(self, x: int, y: int, button: str = "left", count: int = 1) -> None:

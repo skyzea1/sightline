@@ -890,13 +890,30 @@ class Runner(Reflex):
         spot = (x, y, button, scene.signature())
         if spot == self._last_click:
             return Result("fail", "already clicked this and nothing changed since. Either it is already as it should be, or it takes something else")
-        self._flash(control, x, y)
-        (self.hands.move if self.hurry else self.hands.glide)(x, y)
-        self.hands.sleep(0.03)  # let the hover highlight settle so it does not count as proof
-        if again and control and not self.hurry and self._busy(self.eyes.scene()):
-            return self._click(action, button, count, False)       # the page began to load just now, and what was to be clicked is still the old one
-        picture = self._picture(scene, (x, y))
-        result = self._react(scene, picture, lambda: self.hands.click(x, y, button, count))
+        from .models import CONFIG
+        cursor_mode = CONFIG.get("ZERODIVE_CURSOR_MODE", "keep")
+        self.hands.restore_cursor = cursor_mode != "glide"
+        # Layer 1: Cursorless UI Automation invoke (ZERO mouse movement!) for native buttons/tabs/checkboxes/links
+        result = None
+        uia_roles = ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem")
+        if cursor_mode == "keep" and button == "left" and count == 1 and control and control.key and control.role in uia_roles:
+            picture = self._picture(scene, (x, y))
+            invoked = [False]
+            def _do_uia():
+                invoked[0] = self.eyes.invoke_control(control, x, y)
+            cand = self._react(scene, picture, _do_uia)
+            if invoked[0] and cand.status in ("ok", "weak"):
+                result = cand
+        # Layer 2: Fast micro-click + instant cursor snap-back (or original glide if user chose Normal)
+        if result is None:
+            self._flash(control, x, y)
+            if cursor_mode == "glide":
+                (self.hands.move if self.hurry else self.hands.glide)(x, y)
+                self.hands.sleep(0.03)  # let the hover highlight settle so it does not count as proof
+            if again and control and not self.hurry and self._busy(self.eyes.scene()):
+                return self._click(action, button, count, False)       # the page began to load just now, and what was to be clicked is still the old one
+            picture = self._picture(scene, (x, y))
+            result = self._react(scene, picture, lambda: self.hands.click(x, y, button, count))
         if button == "left" and count == 1 and result.status in ("ok", "weak") and (now := self._unticked(control, scene)):
             if again and now.rect != control.rect:       # the page was still moving, so the click went somewhere else
                 return self._click(action, button, count, False)

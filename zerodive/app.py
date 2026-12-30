@@ -241,6 +241,8 @@ class App:
         self._stats_pills: dict[str, tuple[int, int, int, int]] = {}
         self._stats_art: list = []
         self._stats_pop_art: list = []
+        self._pill_cache: dict = {}
+        self._mic_drawn_on: bool | None = None
         self.card_left = 0
         self.stats_bar.bind("<Motion>", self._stats_motion)
         self.stats_bar.bind("<Leave>", self._stats_leave)
@@ -1063,19 +1065,24 @@ class App:
             self.pondering = pondering
             self._show_status()
         c, u, now = self.button_mic, self.unit, time.perf_counter()
-        c.delete("all")
-        if self.ear and self.ear.on:
+        mic_on = bool(self.ear and self.ear.on)
+        if mic_on:
+            c.delete("all")
             loud = min(1.0, (self.ear.level * 14) ** 0.6)
             for i in range(5):
                 h = max(0.14, min(1, 0.14 + loud * (0.5 + 0.4 * math.sin(now * 13 + i * 1.7)))) * 10 * u
                 x = (4 + i * 4.5) * u
                 c.create_line(x, 13 * u - h, x, 13 * u + h, width=round(2.4 * u), capstyle="round", fill=BLUE)
-        else:
+            self._mic_drawn_on = True
+        elif self._mic_drawn_on is not False:
+            c.delete("all")
             on_canvas(c, 13 * u, 13 * u, MIC, round(17 * u), DIM)
+            self._mic_drawn_on = False
         if self.waiting == "confirm":
             left = max(0, math.ceil(self.permit_until - now))
             self.permit.itemconfigure("hint", text=(self.permit_heard or "Or say yes, no, or what to do instead") + f"  \u00b7  {left} s")
-        self.root.after(45, self._animate)
+        delay = 50 if (mic_on or self.waiting == "confirm") else 220
+        self.root.after(delay, self._animate)
 
     def _partial(self, text: str) -> None:
         self.words = text if self.subtitles else ""
@@ -1088,11 +1095,13 @@ class App:
         self.root.after(2400, lambda: self.words == text and self._partial(""))
 
     def _poll(self) -> None:
+        ran_ui = False
         for _ in range(50):
             try:
                 action = self.ui.get_nowait()
             except queue.Empty:
                 break
+            ran_ui = True
             action()
         if self.closing:
             return
@@ -1125,7 +1134,8 @@ class App:
             self.ear.close()
             self._add("step", f"The microphone turned itself off after {self.mic_minutes} quiet minutes.")
             self._show_status()
-        self.root.after(30, self._poll)
+        active = ran_ui or self.busy or self.panel.shown or bool(self.typing) or bool(self.waiting) or bool(self.card_high)
+        self.root.after(30 if active else 140, self._poll)
 
     def _mic_is_idle(self) -> bool:
         ear = self.ear
@@ -1558,9 +1568,15 @@ class App:
             self._draw_stats_bar()
 
     def _pill_plate(self, wide: int, high: int, radius: float, colour: str, outline: str = "", ground: str = BG) -> ImageTk.PhotoImage:
-        """Anti-aliased rounded pill plate (4x supersampled) with optional crisp 1px border."""
-        scale = 4
+        """Anti-aliased rounded pill plate (4x supersampled, cached) with optional crisp 1px border."""
         w, h = max(2, int(wide)), max(2, int(high))
+        key = (w, h, round(radius, 1), colour, outline, ground)
+        cached = self._pill_cache.get(key)
+        if cached is not None:
+            return cached
+        if len(self._pill_cache) >= 64:
+            self._pill_cache.clear()
+        scale = 4
         im = Image.new("RGB", (w * scale, h * scale), ground)
         draw = ImageDraw.Draw(im)
         box = (0, 0, w * scale - 1, h * scale - 1)
@@ -1568,7 +1584,9 @@ class App:
             draw.rounded_rectangle(box, radius * scale, fill=colour, outline=outline, width=scale)
         else:
             draw.rounded_rectangle(box, radius * scale, fill=colour)
-        return ImageTk.PhotoImage(im.resize((w, h), Image.Resampling.LANCZOS), master=self.root)
+        img = ImageTk.PhotoImage(im.resize((w, h), Image.Resampling.LANCZOS), master=self.root)
+        self._pill_cache[key] = img
+        return img
 
     @staticmethod
     def _place_stats_pop(
@@ -2251,12 +2269,18 @@ class App:
             if task == FORGET:
                 self.agent.new_chat()
                 self.agent.runner.clear_marks()
+                eyes.screen.release_buffers()
+                if hasattr(desktop, "trim_memory"):
+                    desktop.trim_memory()
                 continue
             self.running = True
             try:
                 self._run(*task)
             finally:
                 self.running = False
+                eyes.screen.release_buffers()
+                if hasattr(desktop, "trim_memory"):
+                    desktop.trim_memory()
 
     def _run(self, task: str, during: str = "", sentence=None, spoken: bool = False) -> None:
         self.doing = f"{during} ... {task}"[-6000:] if during and not Instructions.read(task).replace else task
