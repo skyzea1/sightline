@@ -20,7 +20,9 @@ export component Bar inherits Window {
     title: "Sightline";
     no-frame: true; always-on-top: true; background: transparent;
     default-font-family: "Segoe UI";
-    width: 300px; height: max(36px, min(136px, field.preferred-height + 16px));
+    width: 300px;
+    // Avoid a system font scan just to size an empty prompt before show().
+    height: field.text == "" ? 36px : max(36px, min(136px, field.preferred-height + 16px));
     in-out property <string> prompt <=> field.text;
     in property <string> status;
     in property <bool> busy;

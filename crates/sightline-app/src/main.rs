@@ -10,7 +10,8 @@ use sightline_agent::history::{Chat, Stats};
 use sightline_app::*;
 use sightline_secrets::{Settings, atomic_write};
 use sightline_types::Rect;
-use sightline_win::shell::{Event, Shell, chat_style};
+use sightline_win::shell::{Event, Instance, Shell, chat_style};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
 use slint::{ComponentHandle, PhysicalPosition, Window};
 use std::{
     path::{Path, PathBuf},
@@ -20,6 +21,7 @@ use std::{
 use windows::Win32::{
     Foundation::{HWND, POINT},
     Graphics::Gdi::*,
+    System::{ProcessStatus::EmptyWorkingSet, Threading::GetCurrentProcess},
 };
 use worker::{Bridge, Update, Work};
 
@@ -160,9 +162,8 @@ impl App {
         self.send(Work::Reset(self.chat.clone()));
     }
     fn home(&mut self) {
-        let work = screen(0, 0);
-        let x = work.0 + (work.width() - self.bar.window().size().width as i32) / 2;
-        self.place(x, work.1 + 12);
+        let p = top_center(self.bar.window());
+        self.place(p.x, p.y);
     }
     fn place(&mut self, x: i32, y: i32) {
         self.bar.window().set_position(PhysicalPosition::new(x, y));
@@ -505,45 +506,62 @@ impl App {
     }
 }
 
-fn launch(root: PathBuf) -> Result<()> {
-    let Some(shell) = Shell::start()? else {
-        return Ok(());
+fn top_center(window: &Window) -> PhysicalPosition {
+    let work = screen(0, 0);
+    PhysicalPosition::new(
+        work.0 + (work.width() - window.size().width as i32) / 2,
+        work.1 + 12,
+    )
+}
+
+fn position(bar: &Bar, win: &Value) {
+    let pos = match (win["place"][0].as_i64(), win["place"][1].as_i64()) {
+        (Some(x), Some(y)) => PhysicalPosition::new(x as i32, y as i32),
+        _ => top_center(bar.window()),
     };
-    let bar = Bar::new()?;
+    bar.window().set_position(pos);
+    bar.set_speaker(win["speaker"].as_bool().unwrap_or(true));
+}
+
+fn hide_on_close(window: &Window, sender: &mpsc::Sender<Input>) {
+    let tx = sender.clone();
+    window.on_close_requested(move || {
+        let _ = tx.send(Input::Action("hide".into()));
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+}
+
+macro_rules! listen {
+    ($tx:ident, $widget:ident, $method:ident, |$($arg:ident),*| $event:expr) => {{
+        let sender = $tx.clone();
+        $widget.$method(move |$($arg),*| { let _ = sender.send($event); });
+    }}
+}
+
+fn finish_startup(
+    bar: Bar,
+    root: PathBuf,
+    settings: Settings,
+    mut win: Value,
+    tx: &mpsc::Sender<Input>,
+) -> Result<App> {
     let card = Card::new()?;
     let pop = Popover::new()?;
-    let settings = Settings::open(&root)?;
-    let mut win = profile(&root)?;
     if win["brain"].is_null()
         && let Some(spec) = settings.get("SIGHTLINE_MODEL")
     {
         win["brain"] = json!({"model":spec});
     }
-    bar.set_speaker(win["speaker"].as_bool().unwrap_or(true));
     card.set_wide(win["card_wide"].as_f64().unwrap_or(390.).clamp(330., 680.) as f32);
-    let (tx, rx) = mpsc::channel();
-    macro_rules! listen{
-        ($widget:ident,$method:ident,|$($arg:ident),*| $event:expr)=>{{
-            let sender=tx.clone();$widget.$method(move|$($arg),*|{let _=sender.send($event);});
-        }}
-    }
-    listen!(bar, on_action, |s| Input::Action(s.into()));
-    listen!(card, on_action, |s| Input::Action(s.into()));
-    listen!(bar, on_submit, |s| Input::Submit(s.into()));
-    listen!(bar, on_move_by, |x, y| Input::Move(x, y));
-    listen!(card, on_choose, |i| Input::Choose(i as usize));
-    listen!(card, on_resize_by, |x| Input::Resize(x));
-    listen!(card, on_hover, |i, h| Input::Hover(i, h));
-    listen!(card, on_toggle, |i| Input::Toggle(i));
-    listen!(pop, on_hover, |h| Input::Hover(-1, h));
-    for win in [bar.window(), card.window(), pop.window()] {
-        let tx = tx.clone();
-        win.on_close_requested(move || {
-            let _ = tx.send(Input::Action("hide".into()));
-            slint::CloseRequestResponse::KeepWindowShown
-        });
-    }
-    let mut app = App {
+    listen!(tx, card, on_action, |s| Input::Action(s.into()));
+    listen!(tx, card, on_choose, |i| Input::Choose(i as usize));
+    listen!(tx, card, on_resize_by, |x| Input::Resize(x));
+    listen!(tx, card, on_hover, |i, h| Input::Hover(i, h));
+    listen!(tx, card, on_toggle, |i| Input::Toggle(i));
+    listen!(tx, pop, on_hover, |h| Input::Hover(-1, h));
+    hide_on_close(card.window(), tx);
+    hide_on_close(pop.window(), tx);
+    let app = App {
         bar,
         card,
         pop,
@@ -565,19 +583,106 @@ fn launch(root: PathBuf) -> Result<()> {
         save_at: None,
     };
     app.stats();
-    app.bar.show()?;
-    if let (Some(x), Some(y)) = (app.win["place"][0].as_i64(), app.win["place"][1].as_i64()) {
-        app.place(x as i32, y as i32);
-    } else {
-        app.home();
-    }
-    style(app.bar.window(), 18., false);
+    Ok(app)
+}
+
+// The software renderer has no RenderingNotifier. Propagate the first redraw
+// to Slint (which renders and presents synchronously), then resume on the next turn.
+fn after_first_frame(window: &Window, callback: impl FnOnce() + 'static) {
+    let mut pending = Some(callback);
+    window.on_winit_window_event(move |_, event| {
+        if matches!(event, WindowEvent::RedrawRequested)
+            && let Some(init) = pending.take()
+        {
+            slint::Timer::single_shot(Duration::ZERO, init);
+        }
+        EventResult::Propagate
+    });
+}
+
+fn launch(root: PathBuf, started: Instant) -> Result<()> {
+    let Some(instance) = Instance::acquire()? else {
+        return Ok(());
+    };
+    // Only the saved position and speaker state affect the first frame.
+    let saved = root.try_exists()?.then(|| profile(&root)).transpose()?;
+    let bar = Bar::new()?;
+    let created = started.elapsed();
+    let (tx, rx) = mpsc::channel();
+    listen!(tx, bar, on_action, |s| Input::Action(s.into()));
+    listen!(tx, bar, on_submit, |s| Input::Submit(s.into()));
+    listen!(tx, bar, on_move_by, |x, y| Input::Move(x, y));
+    hide_on_close(bar.window(), &tx);
+    let (ready, loading) = mpsc::channel();
+    let data = root.clone();
+    let first_run = saved.is_none();
+    bar.show()?;
+    position(&bar, saved.as_ref().unwrap_or(&Value::Null));
+    style(bar.window(), 18., false);
+    let shown = started.elapsed();
+    after_first_frame(bar.window(), move || {
+        let painted = started.elapsed();
+        // Migration may copy large legacy model and chat directories. Keep the
+        // Slint loop responsive and queue bar input until the vault is ready.
+        std::thread::spawn(move || {
+            let load = || -> Result<_> {
+                let shell = instance.start_shell()?;
+                let settings = Settings::open(&data)?;
+                let win = match saved {
+                    Some(win) => win,
+                    None => profile(&data)?,
+                };
+                Ok((shell, settings, win, painted))
+            };
+            let _ = ready.send(load());
+        });
+    });
+
+    let mut running = None;
+    let (failed, error) = mpsc::channel();
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(25),
         move || {
-            if let Err(e) = app.tick(&shell, &rx) {
+            if running.is_none() {
+                let result = match loading.try_recv() {
+                    Ok(result) => result,
+                    Err(mpsc::TryRecvError::Empty) => return,
+                    Err(e) => Err(e.into()),
+                };
+                let init = result.and_then(|(shell, settings, win, painted)| {
+                    if first_run {
+                        position(&bar, &win);
+                    }
+                    let app = finish_startup(bar.clone_strong(), root.clone(), settings, win, &tx)?;
+                    if std::env::var_os("SIGHTLINE_STARTUP_TRACE").is_some() {
+                        let timing = json!({
+                            "bar_created_ms": created.as_millis(),
+                            "bar_shown_ms": shown.as_millis(),
+                            "first_frame_ms": painted.as_millis(),
+                            "ready_ms": started.elapsed().as_millis(),
+                        });
+                        std::fs::write(root.join("startup.json"), timing.to_string())?;
+                    }
+                    // Release cold startup pages once. No permanent working-set cap.
+                    unsafe {
+                        let _ = EmptyWorkingSet(GetCurrentProcess());
+                    }
+                    Ok((app, shell))
+                });
+                match init {
+                    Ok(state) => running = Some(state),
+                    Err(e) => {
+                        let _ = failed.send(e);
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                }
+            }
+            if let Some((app, shell)) = &mut running
+                && let Err(e) = app.tick(shell, &rx)
+            {
                 let msg = app.settings.redact(&e.to_string());
                 app.line("bad", &msg);
                 app.menu("Chat");
@@ -585,9 +690,13 @@ fn launch(root: PathBuf) -> Result<()> {
         },
     );
     slint::run_event_loop_until_quit()?;
+    if let Ok(err) = error.try_recv() {
+        return Err(err);
+    }
     Ok(())
 }
 fn main() -> Result<()> {
+    let started = Instant::now();
     let mut args = std::env::args_os().skip(1);
     let flag = args.next();
     if flag.as_deref() == Some(std::ffi::OsStr::new("--ui-test")) {
@@ -599,7 +708,7 @@ fn main() -> Result<()> {
         return self_test(&PathBuf::from(args.next().context("missing output path")?));
     }
     let root = sightline_secrets::data_dir()?;
-    let result = launch(root.clone());
+    let result = launch(root.clone(), started);
     if let Err(e) = &result
         && let Ok(s) = Settings::open(&root)
     {

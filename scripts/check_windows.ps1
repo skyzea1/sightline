@@ -19,8 +19,10 @@ function Test-SightlineBinary([string]$Exe) {
 }
 
 function Get-SightlinePerformance([string]$Exe) {
+    $env:SIGHTLINE_STARTUP_TRACE = '1'
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $p = [System.Diagnostics.Process]::Start($Exe)
+    $launch = $watch.Elapsed.TotalMilliseconds
     try {
         do {
             $p.Refresh()
@@ -37,6 +39,10 @@ function Get-SightlinePerformance([string]$Exe) {
         Start-Sleep -Seconds 5
         $p.Refresh()
         if ($p.HasExited -or !$p.Responding) { throw "App did not remain responsive" }
+        $trace = Join-Path $work 'Sightline\startup.json'
+        if (!(Test-Path $trace)) { throw "Deferred initialization never completed" }
+        Write-Host "Process.Start returned after $([math]::Round($launch, 2)) ms"
+        Write-Host "Elapsed since Rust main (ms): $(Get-Content -Raw $trace)"
         return [ordered]@{
             exe_bytes = (Get-Item $Exe).Length
             first_visible_window_ms = [math]::Round($startup, 2)
@@ -46,6 +52,7 @@ function Get-SightlinePerformance([string]$Exe) {
     } finally {
         if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
         $p.Dispose()
+        Remove-Item Env:SIGHTLINE_STARTUP_TRACE
     }
 }
 

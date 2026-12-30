@@ -1,6 +1,9 @@
 //! Own the tray icon and thread hotkeys on a separate message pump.
 use super::*;
-use std::sync::mpsc;
+use std::{
+    os::windows::io::{FromRawHandle, OwnedHandle},
+    sync::mpsc,
+};
 use windows::{
     Win32::{
         System::Threading::CreateMutexW,
@@ -27,13 +30,12 @@ const TITLE: windows::core::PCWSTR = w!("Sightline.Mirage.Tray");
 pub struct Shell {
     pub events: mpsc::Receiver<Event>,
     window: isize,
-    mutex: HANDLE,
+    _instance: Instance,
 }
 impl Drop for Shell {
     fn drop(&mut self) {
         unsafe {
             let _ = PostMessageW(Some(HWND(self.window as _)), EXIT, WPARAM(0), LPARAM(0));
-            let _ = CloseHandle(self.mutex);
         }
     }
 }
@@ -92,17 +94,30 @@ fn menu(h: HWND) -> Result<Option<Event>> {
     }
 }
 
-impl Shell {
-    pub fn start() -> Result<Option<Self>> {
-        let mutex = unsafe { CreateMutexW(None, false, w!("Local\\SightlineSingleInstance"))? };
-        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-            unsafe {
-                CloseHandle(mutex)?;
-                let h = FindWindowW(w!("STATIC"), TITLE)?;
-                PostMessageW(Some(h), RESTORE, WPARAM(0), LPARAM(0))?;
+/// Reserve the process slot before showing UI. No tray or hotkeys until first paint.
+pub struct Instance {
+    _mutex: OwnedHandle,
+}
+
+impl Instance {
+    pub fn acquire() -> Result<Option<Self>> {
+        unsafe {
+            let mutex = CreateMutexW(None, false, w!("Local\\SightlineSingleInstance"))?;
+            let existing = GetLastError() == ERROR_ALREADY_EXISTS;
+            let guard = OwnedHandle::from_raw_handle(mutex.0);
+            if existing {
+                // During startup the first process is already showing its bar but
+                // may not have created the hidden tray window yet.
+                if let Ok(h) = FindWindowW(w!("STATIC"), TITLE) {
+                    PostMessageW(Some(h), RESTORE, WPARAM(0), LPARAM(0))?;
+                }
+                return Ok(None);
             }
-            return Ok(None);
+            Ok(Some(Self { _mutex: guard }))
         }
+    }
+
+    pub fn start_shell(self) -> Result<Shell> {
         let (tx, events) = mpsc::channel();
         let (ready, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -110,20 +125,11 @@ impl Shell {
                 let _ = ready.send(Err(e));
             }
         });
-        let window = match rx.recv()? {
-            Ok(h) => h,
-            Err(e) => {
-                unsafe {
-                    CloseHandle(mutex)?;
-                }
-                return Err(e);
-            }
-        };
-        Ok(Some(Self {
+        Ok(Shell {
             events,
-            window,
-            mutex,
-        }))
+            window: rx.recv()??,
+            _instance: self,
+        })
     }
 }
 
