@@ -83,24 +83,39 @@ ROOM = {"none": 0, "minimal": 2000, "low": 4000, "medium": 8000, "high": 12000, 
 _NOT_CHAT = re.compile(r"embed|tts|whisper|audio|image|moderation|realtime|transcri|dall-e|sora|veo|imagen|live|rerank|guard|aqa|deep-research|antigravity|computer-use|robotics|lyria|nano-banana|morph-v3|relace-|:batch$")
 
 
+_NO_REASON_RE = re.compile(
+    r"(?:^|/)(?:gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-3\.5|chatgpt-4o|llama-?v?3|llama-?2|mixtral|mistral-(?:7b|small|large|nemo)|"
+    r"qwen2(?:\.|p)5-(?!.*(?:qwq|think|reason))|gemma-?2|phi-?3|gemini-1\.5|gemini-2\.0-flash(?!-thinking))",
+    re.I,
+)
+_GROQ_REASON_RE = re.compile(r"r1|qwq|qwen3|gpt-oss|reason|think|compound", re.I)
+
+
 def levels_of(provider: str, model: str) -> list[str]:
-    """Thinking efforts a provider's own documentation lists. OpenRouter says it per model instead, see `list_models`."""
+    """Model-aware thinking efforts when a provider's /models endpoint does not return supported_efforts."""
+    low = (model or "").lower()
     if provider == "codex":
         return []                    # the signed-in account's model list supplies the choices
+    if provider == "anthropic":
+        return []                    # its OpenAI-style address ignores the effort
+    if _NO_REASON_RE.search(low):
+        return []                    # known non-reasoning model family
     if provider == "deepseek":
         return ["none", "low", "high", "max"]
     if provider == "openai":
+        if re.search(r"(?:^|/)(?:o1|o3|o4)", low):
+            return ["low", "medium", "high"]
         return ["none", "low", "medium", "high", "xhigh"]
     if provider == "gemini":
-        if "2.5" in model:
+        if "2.5" in low:
             return ["none", "low", "medium", "high"]
-        return ["low", "medium", "high"] if re.search(r"gemini-4", model) else ["minimal", "low", "medium", "high"]
+        return ["low", "medium", "high"] if re.search(r"gemini-4", low) else ["minimal", "low", "medium", "high"]
     if provider == "moonshot":
-        return ["low", "high", "max"]
+        return ["low", "high", "max"] if re.search(r"kimi-?k|thinking|reason", low) else []
     if provider == "fireworks":
         return ["none", "low", "medium", "high", "xhigh", "max"]
-    if provider == "anthropic":
-        return []                    # its OpenAI-style address ignores the effort
+    if provider == "groq":
+        return ["none", "low", "medium", "high"] if _GROQ_REASON_RE.search(low) else []
     return ["none", "low", "medium", "high"]
 
 
@@ -507,11 +522,17 @@ def list_models(provider: str) -> list[Offer]:
             acct, kind, slug = fw.groups()
             raw_title = f"{slug} (router)" if kind == "routers" else slug
         offer = Offer(name, raw_title, created=m.get("created") or 0)
-        if provider == "fireworks":
-            if m.get("supports_image_input") is False:
-                offer.vision = False
-            if m.get("supports_thinking") is False or m.get("reasoning") is False:
-                offer.levels = []
+        # Read per-model reasoning / vision metadata from any provider API that supplies it
+        if m.get("supports_image_input") is False:
+            offer.vision = False
+        raw_efforts = m.get("supported_reasoning_efforts") or m.get("reasoning_efforts")
+        if isinstance(raw_efforts, list):
+            parsed = [x for x in LEVELS if x in raw_efforts]
+            offer.levels = parsed
+        elif m.get("supports_thinking") is False or m.get("supports_reasoning") is False or m.get("reasoning") is False:
+            offer.levels = []
+        elif provider != "openrouter" and provider != "codex":
+            offer.levels = levels_of(provider, name)
         if provider == "openrouter":
             kinds, price, think = m.get("architecture") or {}, m.get("pricing") or {}, m.get("reasoning") or {}
             if "text" not in (kinds.get("output_modalities") or ["text"]):
@@ -557,8 +578,16 @@ class Model:
         p = PROVIDERS[self.provider]
         self.url, headers = ("", {}) if self.provider == "codex" else address(self.provider)
         self.title = known.get("title") or self.name.rpartition("/")[2]
+        kl = known.get("levels")
         if self.provider in ("openrouter", "codex"):
-            self.levels = known["levels"] if known.get("levels") is not None else (None if self.provider == "openrouter" else [])
+            self.levels = kl if kl is not None else (None if self.provider == "openrouter" else [])
+        elif kl is not None:
+            default_lv = levels_of(self.provider, self.name)
+            # Upgrade old v1.0.3 cached 4-level Fireworks lists to official 6-level list, while preserving [] or API-specific subsets
+            if self.provider == "fireworks" and kl == ["none", "low", "medium", "high"] and default_lv:
+                self.levels = default_lv
+            else:
+                self.levels = list(kl)
         else:
             self.levels = levels_of(self.provider, self.name)
         self.most = known.get("most") or 0
@@ -793,6 +822,15 @@ class Model:
             if name in low or ("reasoning" in name and "reasoning" in low) or ("thinking" in name and "thinking" in low):
                 del self.extra[name]
                 if name in ("reasoning", "reasoning_effort", "thinking"):
+                    # Learn dynamically from the provider error: either the model does not support reasoning at all,
+                    # or the error lists the exact subset of allowed effort names.
+                    if re.search(r"not supported|does not support|unsupported|unknown (?:parameter|field)|extra inputs", low):
+                        self.levels = []
+                        self.effort = ""
+                    elif self.levels:
+                        listed = [x for x in LEVELS if re.search(rf"\b{x}\b", low) and x != self.effort]
+                        if len(listed) >= 2:
+                            self.levels = listed
                     # Now the model thinks as much as it likes, so leave it room.
                     self.refused, self.room = bool(self.effort), max(self.room, ROOM["high"])
                     body["max_completion_tokens" if "max_completion_tokens" in body else "max_tokens"] = self._length(words)

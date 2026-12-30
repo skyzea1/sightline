@@ -484,3 +484,52 @@ def test_v111_chat_history_and_effective_foreground(tmp_path, monkeypatch):
     h._notice()
     assert h._known == (500, 500)
     assert h._moving_until == 0.0
+
+
+def test_v112_tts_decoding_and_model_aware_reasoning(monkeypatch):
+    import struct
+    import numpy as np
+    from zerodive import voice
+
+    # 1. Streaming WAV with 0xFFFFFFFF data length (Deepgram/Speechmatics/AssemblyAI) decodes cleanly!
+    samples = (np.linspace(-0.5, 0.5, 240, dtype="float32") * 32767).astype("<i2").tobytes()
+    fmt_chunk = b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 24000, 48000, 2, 16)
+    data_chunk = b"data" + struct.pack("<I", 0xFFFFFFFF) + samples
+    streaming_wav = b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE" + fmt_chunk + data_chunk
+    arr, rate = voice._decode_wav(streaming_wav)
+    assert rate == 24000 and len(arr) == 240
+
+    # 2. Raw 16-bit PCM fallback (no RIFF header) decodes cleanly!
+    arr2, rate2 = voice._decode_wav(samples, default_rate=16000, content_type="audio/pcm")
+    assert rate2 == 16000 and len(arr2) == 240
+
+    # 3. AssemblyAI TTS sends "container": "wav" (NOT "response_format")
+    captured = {}
+
+    class _FakeResp:
+        status_code = 200
+        content = streaming_wav
+        headers = {"content-type": "audio/wav"}
+        text = ""
+
+    monkeypatch.setitem(models.CONFIG, "ASSEMBLYAI_API_KEY", "aai-test")
+    monkeypatch.setattr(__import__("httpx"), "post", lambda url, **kw: (captured.update(url=url, kw=kw) or _FakeResp()))
+    out_arr, out_rate = voice.synthesize_cloud_tts("Hello", "aai:aai-ernest")
+    assert captured["kw"]["json"]["container"] == "wav"
+    assert "response_format" not in captured["kw"]["json"]
+    assert out_rate == 24000 and len(out_arr) == 240
+
+    # 4. Model-aware reasoning levels: non-reasoning models get [], reasoning models get their true ladder
+    assert models.levels_of("openai", "gpt-4o") == []
+    assert models.levels_of("openai", "gpt-4.1") == []
+    assert models.levels_of("openai", "o3-mini") == ["low", "medium", "high"]
+    assert models.levels_of("groq", "llama-3.3-70b-versatile") == []
+    assert models.levels_of("groq", "deepseek-r1-distill-llama-70b") == ["none", "low", "medium", "high"]
+    assert models.levels_of("fireworks", "accounts/fireworks/models/llama-v3p3-70b-instruct") == []
+    assert models.levels_of("fireworks", "accounts/fireworks/models/deepseek-v4") == ["none", "low", "medium", "high", "xhigh", "max"]
+
+    # 5. Model.__init__ preserves explicit empty [] levels from live API metadata (non-reasoning model)
+    monkeypatch.setitem(models.CONFIG, "FIREWORKS_API_KEY", "fw-test")
+    m = models.Model("fireworks:accounts/fireworks/models/deepseek-v4", "", known={"title": "Test", "levels": []})
+    assert m.levels == []
+    m.close()

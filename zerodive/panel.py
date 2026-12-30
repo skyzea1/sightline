@@ -916,15 +916,20 @@ class Panel:
         self._end(head, c.bbox(item)[3] + px(8), 420)
 
     def voices(self) -> None:
-        """Who speaks the answers: Built-in, Cloud API (AssemblyAI / Speechmatics), or Local Kokoro."""
+        """Who speaks the answers: Built-in, Cloud API (AssemblyAI / Speechmatics / Deepgram), or Local Kokoro."""
         self._begin("voices")
         self.ears = False
         self.return_to_voices = False
         head, c, px, y = self._title("Voice"), self.body, self.px, 0
+        # Status / error banner pinned at top inside self.head so feedback is always visible immediately
+        status_txt = self.voice_note or "Switching to Built-in or Cloud TTS automatically unloads local Kokoro from RAM."
+        banner = self.head.create_text(px(14), head, anchor="nw", width=self.wide - px(28), font=self.fonts["small"],
+                                       fill=BAD if self.voice_bad else FAINT, text=status_txt)
+        head = self.head.bbox(banner)[3] + px(6)
         # Built-in (zero RAM)
         y = self._row(c, y, f"v-{natural.BUILT_IN}", "Built-in", lambda: self._try_voice(natural.BUILT_IN),
                       ("macOS" if MAC else "Windows") + " · 0 RAM", mark=TICK if self.app.voice == natural.BUILT_IN else "")
-        # Cloud API voices (AssemblyAI & Speechmatics)
+        # Cloud API voices (AssemblyAI, Speechmatics, Deepgram)
         for name, (title, kind) in voice.CLOUD_VOICES.items():
             prov = voice.cloud_tts_provider(name)
             has = self._has_key(prov)
@@ -940,9 +945,7 @@ class Panel:
         for name, (title, kind) in natural.VOICES.items():
             y = self._row(c, y, f"v-{name}", title, lambda n=name: self._try_voice(n), f"{kind} · Local",
                           mark=TICK if name == self.app.voice else "")
-        item = c.create_text(px(14), y + px(6), anchor="nw", width=self.wide - px(28), font=self.fonts["small"], fill=BAD if self.voice_bad else FAINT,
-                             text=self.voice_note or "Switching to Built-in or Cloud TTS automatically unloads local Kokoro from RAM.")
-        self._end(head, c.bbox(item)[3] + px(8), 460)
+        self._end(head, y + px(6), 480)
 
     def _try_voice(self, name: str) -> None:
         if self.trying:

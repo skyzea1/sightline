@@ -889,21 +889,75 @@ def voice_title(voice_id: str) -> str:
     return "Built-in"
 
 
-def _decode_wav(raw: bytes) -> tuple[np.ndarray, int]:
-    with wave.open(io.BytesIO(raw), "rb") as w:
-        rate = w.getframerate()
-        ch = w.getnchannels()
-        sw = w.getsampwidth()
-        frames = w.readframes(w.getnframes())
-    if sw == 2:
-        arr = np.frombuffer(frames, dtype="<i2").astype("float32") / 32768.0
-    elif sw == 4:
-        arr = np.frombuffer(frames, dtype="<i4").astype("float32") / 2147483648.0
-    else:
-        arr = (np.frombuffer(frames, dtype="uint8").astype("float32") - 128.0) / 128.0
-    if ch > 1:
-        arr = arr.reshape(-1, ch).mean(axis=1)
-    return arr, rate
+def _decode_wav(raw: bytes, default_rate: int = 24000, content_type: str = "") -> tuple[np.ndarray, int]:
+    """Decode WAV (including streaming WAV with 0xFFFFFFFF data size) or raw 16-bit PCM fallback."""
+    import struct
+
+    if not raw:
+        raise ValueError("TTS provider returned empty audio")
+    head = raw[:16].lstrip()
+    if head.startswith(b"{") or head.startswith(b"<"):
+        try:
+            err = json.loads(raw.decode("utf-8", "ignore"))
+            msg = err.get("error") or err.get("message") or err.get("detail") or str(err)
+            if isinstance(msg, dict):
+                msg = msg.get("message") or str(msg)
+            raise ValueError(str(msg)[:160])
+        except ValueError:
+            raise
+        except Exception as e:
+            raise ValueError(raw[:160].decode("utf-8", "ignore")) from e
+
+    # Standard or streaming RIFF/WAVE container (handles 0xFFFFFFFF / 0 streaming sizes that break wave.open!)
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WAVE":
+        pos, n = 12, len(raw)
+        fmt_tag, ch, rate, bits = 1, 1, default_rate, 16
+        pcm_bytes = b""
+        while pos + 8 <= n:
+            cid = raw[pos:pos + 4]
+            csize = struct.unpack_from("<I", raw, pos + 4)[0]
+            pos += 8
+            if cid == b"fmt " and pos + 16 <= n:
+                fmt_tag, ch, rate, _, _, bits = struct.unpack_from("<HHIIHH", raw, pos)
+            elif cid == b"data":
+                # Streaming WAV uses 0xFFFFFFFF or 0 (or oversized length) for unknown stream length
+                if csize == 0xFFFFFFFF or csize == 0 or pos + csize > n:
+                    pcm_bytes = raw[pos:]
+                else:
+                    pcm_bytes = raw[pos:pos + csize]
+                break
+            step = csize + (csize & 1)
+            if step <= 0 or pos + step > n:
+                break
+            pos += step
+        if not pcm_bytes:
+            raise ValueError("WAV response contained no audio data")
+        sw = max(1, bits // 8)
+        usable = len(pcm_bytes) - (len(pcm_bytes) % (sw * max(1, ch)))
+        pcm_bytes = pcm_bytes[:usable]
+        if fmt_tag == 3 and sw == 4:
+            arr = np.frombuffer(pcm_bytes, dtype="<f4").copy()
+        elif sw == 2:
+            arr = np.frombuffer(pcm_bytes, dtype="<i2").astype("float32") / 32768.0
+        elif sw == 4:
+            arr = np.frombuffer(pcm_bytes, dtype="<i4").astype("float32") / 2147483648.0
+        else:
+            arr = (np.frombuffer(pcm_bytes, dtype="uint8").astype("float32") - 128.0) / 128.0
+        if ch > 1:
+            arr = arr.reshape(-1, ch).mean(axis=1)
+        return arr, int(rate)
+
+    # MP3 detection (give a clear message if an endpoint ignores container=wav)
+    ct = (content_type or "").lower()
+    if raw[:3] == b"ID3" or (len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0) or "mpeg" in ct or "mp3" in ct:
+        raise ValueError("provider returned MP3 instead of WAV/PCM")
+
+    # Raw signed 16-bit little-endian PCM fallback (e.g. AssemblyAI/Speechmatics raw PCM stream)
+    usable = len(raw) - (len(raw) % 2)
+    if usable < 2:
+        raise ValueError("audio response too short")
+    arr = np.frombuffer(raw[:usable], dtype="<i2").astype("float32") / 32768.0
+    return arr, default_rate
 
 
 def synthesize_cloud_tts(text: str, voice_id: str) -> tuple[np.ndarray, int]:
@@ -917,12 +971,12 @@ def synthesize_cloud_tts(text: str, voice_id: str) -> tuple[np.ndarray, int]:
         r = httpx.post(
             "https://tts.us.assemblyai.com/v1/speech",
             headers={"Authorization": key, "Content-Type": "application/json"},
-            json={"text": text, "voice_id": vid, "response_format": "wav"},
+            json={"text": text, "voice_id": vid, "container": "wav", "encoding": "pcm_s16le", "sample_rate": 24000},
             timeout=25,
         )
         if r.status_code >= 400:
             raise ValueError(f"AssemblyAI TTS {r.status_code}: {r.text[:140]}")
-        return _decode_wav(r.content)
+        return _decode_wav(r.content, default_rate=24000, content_type=r.headers.get("content-type", ""))
     if prov == "speechmatics":
         key = CONFIG.get("SPEECHMATICS_API_KEY", "")
         if not key:
@@ -936,21 +990,21 @@ def synthesize_cloud_tts(text: str, voice_id: str) -> tuple[np.ndarray, int]:
         )
         if r.status_code >= 400:
             raise ValueError(f"Speechmatics TTS {r.status_code}: {r.text[:140]}")
-        return _decode_wav(r.content)
+        return _decode_wav(r.content, default_rate=16000, content_type=r.headers.get("content-type", ""))
     if prov == "deepgram":
         key = CONFIG.get("DEEPGRAM_API_KEY", "")
         if not key:
             raise ValueError("DEEPGRAM_API_KEY is not set")
         r = httpx.post(
             "https://api.deepgram.com/v1/speak",
-            params={"model": vid, "encoding": "linear16", "container": "wav"},
+            params={"model": vid, "encoding": "linear16", "container": "wav", "sample_rate": "24000"},
             headers={"Authorization": f"Token {key}", "Content-Type": "application/json"},
             json={"text": text},
             timeout=25,
         )
         if r.status_code >= 400:
             raise ValueError(f"Deepgram TTS {r.status_code}: {r.text[:140]}")
-        return _decode_wav(r.content)
+        return _decode_wav(r.content, default_rate=24000, content_type=r.headers.get("content-type", ""))
     raise ValueError(f"unknown cloud voice: {voice_id}")
 
 
