@@ -382,11 +382,21 @@ class App:
         self.home, self.away = (self.x, self.y), False
         self._fit()
 
-    def _grab(self, event) -> str:
+    def _grab(self, event) -> str | None:
+        if event.widget is self.entry and self.entry.get():
+            self._editing_click = True
+            if not self.busy or self.waiting:
+                self._type_here()
+            else:
+                self._type_meanwhile()
+            return None                        # let tk.Text place the caret and drag-select text naturally
+        self._editing_click = False
         self.held, self.dragged = (event.x_root, event.y_root, self.x, self.y), False
         return "break"
 
-    def _drag(self, event) -> str:
+    def _drag(self, event) -> str | None:
+        if getattr(self, "_editing_click", False):
+            return None                        # native text selection while editing
         dx, dy = event.x_root - self.held[0], event.y_root - self.held[1]
         if self.dragged or abs(dx) + abs(dy) > 6:
             self.dragged = True
@@ -394,7 +404,10 @@ class App:
             self._place()
         return "break"
 
-    def _dropped(self, _event) -> str:
+    def _dropped(self, _event) -> str | None:
+        if getattr(self, "_editing_click", False):
+            self._editing_click = False
+            return None
         if self.dragged:
             self._go_home((self.x, self.y))
             self._save(place=list(self.home))
@@ -680,8 +693,8 @@ class App:
             self._announce({" ": "space"}.get(text[at], text[at]) if at < len(text) else "end")
 
     def _read_chat(self, step: int) -> str | None:
-        """The arrow keys go through what was said, one line at a time."""
-        if not self.screen_reader:
+        """The arrow keys go through what was said when the typing bar is empty."""
+        if not self.screen_reader or self.entry.get():
             return None
         self.reading = max(0, min(len(self.said) - 1, self.reading + step))
         if self.said:

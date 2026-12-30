@@ -533,3 +533,33 @@ def test_v112_tts_decoding_and_model_aware_reasoning(monkeypatch):
     m = models.Model("fireworks:accounts/fireworks/models/deepseek-v4", "", known={"title": "Test", "levels": []})
     assert m.levels == []
     m.close()
+
+
+def test_v113_entry_allows_click_edit_and_up_down():
+    from types import SimpleNamespace
+    from zerodive.app import App
+
+    class _FakeEntry:
+        def __init__(self, text):
+            self._t = text
+        def get(self):
+            return self._t
+
+    fake = SimpleNamespace(
+        entry=_FakeEntry("line one\nline two"),
+        busy=False,
+        waiting="",
+        screen_reader=True,
+        _editing_click=False,
+        _type_here=lambda: None,
+        _type_meanwhile=lambda: None,
+    )
+    ev = SimpleNamespace(widget=fake.entry, x_root=10, y_root=10)
+    # Clicking inside non-empty entry returns None so tk.Text moves caret to clicked spot
+    assert App._grab(fake, ev) is None
+    assert fake._editing_click is True
+    assert App._drag(fake, ev) is None
+    assert App._dropped(fake, ev) is None
+    assert fake._editing_click is False
+    # Up/Down arrows return None when entry has text so cursor moves between lines
+    assert App._read_chat(fake, -1) is None
