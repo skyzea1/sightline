@@ -28,9 +28,34 @@ class ReleaseInfo:
     exe_name: str = "ZeroDive.exe"
 
 
+VERSION_RE = re.compile(r"^v?(0|[1-9]\d*)\.([0-9])\.([0-9])$")
+
+
 def parse_version(tag: str) -> tuple[int, ...]:
     nums = re.findall(r"\d+", tag or "")
     return tuple(int(n) for n in nums)
+
+
+def is_valid_version(tag: str) -> bool:
+    """Enforce MAJOR.[0-9].[0-9] where MAJOR is unlimited and MINOR/PATCH are 0-9."""
+    return bool(VERSION_RE.fullmatch((tag or "").strip()))
+
+
+def next_version(tag: str) -> str:
+    """Increment tag with base-10 rollover on minor & patch (e.g. v1.0.9 -> v1.1.0, v1.9.9 -> v2.0.0, v9.9.9 -> v10.0.0)."""
+    m = VERSION_RE.fullmatch((tag or "").strip())
+    if not m:
+        raise ValueError(f"Invalid version tag {tag!r}: expected vMAJOR.[0-9].[0-9]")
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    patch += 1
+    if patch > 9:
+        patch = 0
+        minor += 1
+    if minor > 9:
+        minor = 0
+        major += 1
+    prefix = "v" if (tag or "").strip().startswith("v") else ""
+    return f"{prefix}{major}.{minor}.{patch}"
 
 
 def is_newer(remote_tag: str, current_tag: str = VERSION) -> bool:

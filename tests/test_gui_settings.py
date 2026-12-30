@@ -400,3 +400,19 @@ def test_stats_popover_placement_and_alignment():
     x4, y4, f4 = App._place_stats_pop("ctx", 292, 150, card_left, 400, card_wide, 620, stats_high, mid_cx, screen, gap=7)
     assert f4 is True
     assert y4 == 400 + 620 - stats_high - 150 - 7
+
+
+def test_version_rollover_policy():
+    from zerodive import updater
+
+    assert updater.is_valid_version("v0.9.9")
+    assert updater.is_valid_version("v1.0.9")
+    assert updater.is_valid_version("v10.0.0")
+    assert not updater.is_valid_version("v1.0.10")
+    assert not updater.is_valid_version("v1.10.0")
+    assert not updater.is_valid_version("v01.0.0")
+    assert updater.next_version("v0.9.9") == "v1.0.0"
+    assert updater.next_version("v1.0.9") == "v1.1.0"
+    assert updater.next_version("v1.9.9") == "v2.0.0"
+    assert updater.next_version("v3.9.9") == "v4.0.0"
+    assert updater.next_version("v9.9.9") == "v10.0.0"
