@@ -1754,7 +1754,7 @@ class Runner(Reflex):
                             self._ghost(cb, *cb.center, "click")
                             return Result("ok", "closed the active browser tab in background via UIA")
                 if is_browser and combo == "ctrl+l":
-                    addr = next((c for c in scene_bg.controls if c.role == "edit" and re.search(r"address|search bar|url", c.name or "", re.I)), None)
+                    addr = next((c for c in scene_bg.controls if c.role == "edit" and re.search(r"address and search|address bar|search or enter address|omnibox|url bar", c.name or "", re.I)), None)
                     if addr:
                         self._last_type_target = Target(id=addr.id)
                         self._ghost(addr, *addr.center, "type")

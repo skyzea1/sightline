@@ -1400,7 +1400,7 @@ def test_v209_cache_delta_zorder_glow_chat_scroll_and_stability(monkeypatch):
     assert "secrets.redact_secrets(" in app_src and "secrets.redact_text(" not in app_src
     assert "desktop.click_through(card, False)" in app_src
     assert "<MouseWheel>" in app_src
-    assert "Working \u00b7 Shift+Esc" in app_src or "Working · Shift+Esc" in app_src
+    assert r"Working \u00b7 Shift+Esc" in app_src or "Working \u00b7 Shift+Esc" in app_src
 
     # 3. Non-topmost Z-order glow canvas in ink.py / overlay.py
     ink_src = Path("sightline/ink.py").read_text(encoding="utf-8")
