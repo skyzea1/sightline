@@ -474,7 +474,7 @@ def test_v111_chat_history_and_effective_foreground(tmp_path, monkeypatch):
     monkeypatch.setattr(live.desktop, "OWN_PIDS", {999})
     monkeypatch.setattr(live.desktop, "pid_of", lambda h: 999 if h == 100 else 123)
     monkeypatch.setattr(live.desktop, "windows", lambda: [_FakeWin(200)])
-    assert live.Observer._effective_foreground() == 200
+    assert live.PendingFrame._effective_foreground() == 200
 
     # 3. Hands._notice ignores cursor delta during own snap-back warp grace window
     h = hands.Hands(watch_user=False)

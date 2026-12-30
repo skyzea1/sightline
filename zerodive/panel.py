@@ -873,7 +873,7 @@ class Panel:
         threading.Thread(target=work, daemon=True).start()
 
     def chat_history(self, note: str = "") -> None:
-        """Browse, reopen, or clear saved chats stored locally in %LOCALAPPDATA%\ZeroDive\chats."""
+        r"""Browse, reopen, or clear saved chats stored locally in %LOCALAPPDATA%\ZeroDive\chats."""
         self._begin("chat_history")
         self.ears = False
         head, c, px, y = self._title("Chat history"), self.body, self.px, 0
