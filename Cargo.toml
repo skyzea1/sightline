@@ -28,3 +28,8 @@ uuid = { version = "1", features = ["v4"] }
 
 [profile.dev]
 debug = 0
+sightline-win = { path = "crates/sightline-win" }
+sightline-net = { path = "crates/sightline-net" }
+sightline-script = { path = "crates/sightline-script" }
+serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
