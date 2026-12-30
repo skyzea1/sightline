@@ -279,19 +279,19 @@ class Panel:
         self._hide_tip()
         if not text:
             return
-        bg, border, muted = "#242426", "#4a4a50", "#d4d6dc"
+        bg, divider, muted = "#242426", "#36363a", "#d4d6dc"
         w = tk.Toplevel(self.app.root, bg=bg)
         w.overrideredirect(True)
         w.attributes("-topmost", True)
-        frame = tk.Frame(w, bg=bg, highlightbackground=border, highlightthickness=1, padx=self.px(11), pady=self.px(8))
+        frame = tk.Frame(w, bg=bg, bd=0, highlightthickness=0, padx=self.px(14), pady=self.px(11))
         frame.pack()
         title, rows = self._parse_tip(text)
         if title:
-            tk.Label(frame, text=title, bg=bg, fg=INK, font=self.fonts["bold"], anchor="w", justify="left").pack(fill="x", pady=(0, self.px(4)))
-            tk.Frame(frame, bg="#38383d", height=1).pack(fill="x", pady=(0, self.px(5)))
+            tk.Label(frame, text=title, bg=bg, fg="#f3f4f6", font=self.fonts["bold"], anchor="w", justify="left").pack(fill="x", pady=(0, self.px(5)))
+            tk.Frame(frame, bg=divider, height=1).pack(fill="x", pady=(0, self.px(6)))
         wrap = self.px(300)
         for idx, (k, v) in enumerate(rows):
-            pad_b = self.px(4) if idx < len(rows) - 1 else 0
+            pad_b = self.px(5) if idx < len(rows) - 1 else 0
             if k:
                 row_f = tk.Frame(frame, bg=bg)
                 row_f.pack(fill="x", anchor="w", pady=(0, pad_b))
@@ -300,9 +300,9 @@ class Panel:
             else:
                 tk.Label(frame, text=v, bg=bg, fg=muted, font=self.fonts["small"], anchor="w", justify="left", wraplength=wrap).pack(fill="x", pady=(0, pad_b))
         w.update_idletasks()
-        if hasattr(desktop, "round_popup"):
+        if not MAC and hasattr(desktop, "round_popup"):
             try:
-                desktop.round_popup(w)
+                desktop.round_popup(desktop.handle(w), 0x404044, self.px(12))
             except Exception:
                 pass
         tw, th = w.winfo_reqwidth(), w.winfo_reqheight()

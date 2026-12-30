@@ -17,6 +17,7 @@
   <a href="docs/CACHING_AND_CONTEXT.md">Prompt Caching</a> ·
   <a href="docs/TELEMETRY.md">Telemetry Bar</a> ·
   <a href="docs/SECURITY.md">Security</a> ·
+  <a href="docs/UI_GUIDELINES.md">UI Guidelines</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 

@@ -1018,3 +1018,14 @@ def test_v202_mirage_ghost_cursor_glide_and_label_toggle(monkeypatch):
     monkeypatch.setitem(models.CONFIG, "SIGHTLINE_GHOST_LABEL", "0")
     assert r.run(script.parse("click #1")).status in ("ok", "weak")
     assert seen == [("click", "")]
+
+
+def test_v203_ui_consistency_single_cursor_and_rounded_popups():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    ov = (root / "sightline" / "overlay.py").read_text(encoding="utf-8")
+    pan = (root / "sightline" / "panel.py").read_text(encoding="utf-8")
+    assert "echo_ptr" not in ov, "Ghost cursor must render a single clean pointer, not two overlapping cursors"
+    assert "c.stroke_round(pill_rect" in ov, "Sightline cursor badge must use smooth rounded pill border"
+    assert "desktop.round_popup(desktop.handle(w), 0x404044, self.px(12))" in pan, "Tooltips must use native 12px rounded popup matching app design"
+    assert (root / "docs" / "UI_GUIDELINES.md").exists()

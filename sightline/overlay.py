@@ -206,46 +206,44 @@ class _Painter:
             else:
                 alpha = 1.0 if now < fade_at else max(0.0, 1.0 - (now - fade_at) / 0.28)
                 gkind, grect, glabel = g["kind"], g["rect"], g["label"]
-                accent = 0x38BDF8 if gkind == "click" else 0xA78BFA
-                echo_rim = 0xF472B6 if gkind == "click" else 0x38BDF8
+                accent = 0x92C7F9 if gkind == "click" else 0xA78BFA
                 scale = 1.0
                 if arrived >= 0:
                     if arrived < 0.18:
-                        scale = 1.0 - 0.14 * math.sin((arrived / 0.18) * math.pi)
+                        scale = 1.0 - 0.12 * math.sin((arrived / 0.18) * math.pi)
                     rk = arrived / 0.55
                     if rk < 1.0:
                         rfade = (1.0 - rk ** 1.5) * alpha
                         if grect and grect[2] > grect[0] and grect[3] > grect[1]:
-                            l, t, r, b = grect
-                            c.ink([(l, t), (r, t), (r, b), (l, b), (l, t)], accent, 2.0 * u, 0.5 * rfade)
-                        rad = (6 + 22 * rk) * u
+                            gh_r = min(10.0 * u, (grect[3] - grect[1]) / 2.0, (grect[2] - grect[0]) / 2.0)
+                            c.stroke_round(grect, accent, int(145 * rfade), 1.8 * u, gh_r)
+                        rad = (6 + 20 * rk) * u
                         ring = [(gx + rad * math.cos(i / 28 * math.tau), gy + rad * math.sin(i / 28 * math.tau)) for i in range(29)]
-                        c.ink(ring, accent, 2.4 * u, 0.85 * rfade)
+                        c.ink(ring, accent, 2.2 * u, 0.8 * rfade)
+                # Single clean filled cursor (zero overlapping double-arrow)
                 su = u * scale
-                base_ptr = [
-                    (0.0, 0.0),
-                    (0.0, 19.5 * su),
-                    (5.2 * su, 15.0 * su),
-                    (9.4 * su, 22.5 * su),
-                    (12.4 * su, 21.0 * su),
-                    (8.4 * su, 13.5 * su),
-                    (14.8 * su, 13.0 * su),
+                main_ptr = [
+                    (gx, gy),
+                    (gx, gy + 19.0 * su),
+                    (gx + 5.0 * su, gy + 14.6 * su),
+                    (gx + 9.0 * su, gy + 22.0 * su),
+                    (gx + 11.8 * su, gy + 20.6 * su),
+                    (gx + 8.0 * su, gy + 13.2 * su),
+                    (gx + 14.2 * su, gy + 12.8 * su),
                 ]
-                ex, ey = gx + 4.5 * su, gy + 5.5 * su
-                echo_ptr = [(ex + px, ey + py) for px, py in base_ptr]
-                main_ptr = [(gx + px, gy + py) for px, py in base_ptr]
-                c.polygon(echo_ptr, accent, int(115 * alpha), edge=echo_rim, edge_width=1.6 * u, edge_alpha=int(180 * alpha))
-                c.polygon(main_ptr, 0xF8FAFC, int(248 * alpha), edge=0x0F172A, edge_width=1.7 * u, edge_alpha=int(225 * alpha))
+                c.polygon(main_ptr, 0xF8FAFC, int(248 * alpha), edge=0x18181B, edge_width=1.6 * u, edge_alpha=int(230 * alpha))
+                # Smooth rounded pill name-tag matching Sightline's #242426 dark-charcoal UI design
                 if glabel:
                     fsize = max(10, round(11.5 * u))
                     tw, th = c.measure(glabel, fsize, 180 * u)
-                    px_pad, py_pad = round(7 * u), round(3 * u)
-                    bx, by = round(gx + 15 * u), round(gy + 19 * u)
+                    px_pad, py_pad = round(9 * u), round(3.5 * u)
+                    bx, by = round(gx + 14 * u), round(gy + 18 * u)
                     bw, bh = tw + 2 * px_pad, th + 2 * py_pad
                     pill_rect = (bx, by, bx + bw, by + bh)
-                    c.fill(pill_rect, 0x141826, int(232 * alpha), bh / 2)
-                    c.ink([(bx + 4, by), (bx + bw - 4, by), (bx + bw - 4, by + bh), (bx + 4, by + bh), (bx + 4, by)], accent, 1.2 * u, 0.55 * alpha)
-                    c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xF8FAFC, alpha)
+                    rad_p = bh / 2.0
+                    c.fill(pill_rect, 0x242426, int(240 * alpha), rad_p)
+                    c.stroke_round(pill_rect, 0x525258, int(210 * alpha), 1.2 * u, rad_p)
+                    c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xF3F4F6, alpha)
                 self.moving = True
         wanted = bool(self.items or self.ripple or self.trail or self.ghost)
         if wanted or self.shown:

@@ -140,6 +140,11 @@ class Shapes:
         closed = [*points, points[0]] if len(points) >= 3 else points
         self.line(closed, colour, max(1.5, edge_width or 2.0), alpha)
 
+    def stroke_round(self, rect: Rect, colour: int, alpha: int = 255, width: float = 1.5, radius: float = 0) -> None:
+        """Fallback rounded-rect stroke for non-Windows canvases."""
+        l, t, r, b = rect
+        self.line([(l, t), (r, t), (r, b), (l, b), (l, t)], colour, width, alpha)
+
 
 class Canvas(Shapes):
     """A transparent picture the size of the screen, shown through a window that lets every click through."""
@@ -235,6 +240,15 @@ class Canvas(Shapes):
         self.g.GdipFillPath(self.on, brush, path)
         self.g.GdipDeletePath(path)
         self.g.GdipDeleteBrush(brush)
+
+    def stroke_round(self, rect: Rect, colour: int, alpha: int = 255, width: float = 1.5, radius: float = 0) -> None:
+        """Crisp anti-aliased rounded rectangle/pill outline using GDI+ path."""
+        pen, path = c_void_p(), self._round(rect, max(radius, 0.5))
+        self.g.GdipCreatePen1((max(0, min(255, int(alpha))) << 24) | (colour & 0xFFFFFF), c_float(width), 2, byref(pen))
+        self.g.GdipSetPenLineJoin(pen, 2)
+        self.g.GdipDrawPath(self.on, pen, path)
+        self.g.GdipDeletePen(pen)
+        self.g.GdipDeletePath(path)
 
     def polygon(self, points: list[Point], colour: int, alpha: int = 255, edge: int | None = None, edge_width: float = 0, edge_alpha: int = 255) -> None:
         """Filled anti-aliased polygon with optional crisp outline (used for the Mirage ghost cursor)."""

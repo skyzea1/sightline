@@ -2,6 +2,15 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.3] - 2026-12-30
+
+### UI/UX Improvements
+- **Single Clean Ghost Cursor (`sightline/overlay.py`):** Removed the offset duplicate arrow behind the virtual ghost cursor so Sightline renders one crisp, solid pearl-white pointer with a smooth rounded element highlight and ripple.
+- **Rounded Pill Name Tag & Rounded Tooltips (`sightline/ink.py`, `sightline/overlay.py`, `sightline/panel.py`):** Added GDI+ `stroke_round()` so the `Sightline` cursor badge renders as a smooth rounded `#242426` pill matching the app, and fixed `desktop.round_popup(desktop.handle(w), 0x404044, px(12))` so all `ⓘ` tooltips match the rounded dark-charcoal popover design.
+
+### Documentation & Tooling
+- Added [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md) locking in Sightline's unified dark palette, rounded corner rules, single-cursor rule, and plain-language tooltip format for all future features.
+
 ## [v2.0.2] - 2026-12-30
 
 ### New Features

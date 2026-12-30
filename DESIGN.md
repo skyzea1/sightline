@@ -178,3 +178,5 @@ Building on the upstream MIT design, this Windows fork adds:
 - **Background Multitasking & Click-Through Ghost Cursor (`sightline/eyes.py`, `sightline/runner.py`, `sightline/overlay.py`):** Cached `IUIAutomationElement` references per pinned `HWND` for background `InvokePattern` / `ValuePattern.SetValue`, inactive Chromium `TabItem` focus, and a click-through `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` virtual ghost cursor overlay.
 - **Encrypted API Key Vault (`sightline/secrets.py`):** Windows DPAPI (`CryptProtectData`) user-profile encrypted storage in `%LOCALAPPDATA%\Sightline\secrets.dpapi`, seamless legacy `.env` auto-migration, and automatic secret redaction across logs, errors, and chat history.
 - **Telemetry Popovers, Tray Integration & In-App Updater (`sightline/app.py`, `sightline/panel.py`, `sightline/updater.py`):** Below-panel dark-charcoal telemetry popovers, minimize-to-tray on `×`, Inno Setup per-user Windows installer, and SHA-256 verified in-app updates.
+
+For visual tokens, corner radii, tooltip formatting, and overlay consistency rules, see [docs/UI_GUIDELINES.md](docs/UI_GUIDELINES.md).
