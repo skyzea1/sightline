@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import httpx
 
-from . import cache
+from . import cache, secrets
 
 if TYPE_CHECKING:
     from .codex import Client as CodexClient
@@ -182,7 +182,9 @@ def save_chat_history(chat_id: str, said: list[tuple[str, str]], turns: list[dic
     }
     path = CHATS_DIR / f"{cid}.json"
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    active_secrets = [v for k, v in CONFIG.items() if secrets.is_secret_key(k) and v]
+    safe_payload = secrets.redact_obj(payload, active_secrets)
+    tmp.write_text(json.dumps(safe_payload, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
     return cid
 
@@ -270,18 +272,24 @@ def save_system_override(text: str) -> None:
 
 
 def save_env(name: str, value: str) -> None:
-    """Write one setting to .env and leave every other line as it is."""
+    """Store API keys encrypted via Windows DPAPI vault, and non-secret settings in .env."""
     value = value.strip()
     if not value or re.search(r"\s", value):
         raise ValueError("no spaces, please")
-    rows = ENV.read_text(encoding="utf-8-sig").splitlines() if ENV.exists() else []
-    at = [i for i, row in enumerate(rows) if row.strip().partition("=")[0].strip() == name]
-    if at:
-        rows[at[-1]] = f"{name}={value}"
+    if secrets.is_secret_key(name) and os.environ.get("ZERODIVE_ENV_PLAINTEXT") != "1":
+        secrets.set_secret(secrets.vault_for(ENV), name, value)
+        if ENV.exists():
+            rows = [row for row in ENV.read_text(encoding="utf-8-sig").splitlines() if row.strip().partition("=")[0].strip() != name]
+            ENV.write_text(("\n".join(rows) + "\n") if rows else "", encoding="utf-8")
     else:
-        rows.append(f"{name}={value}")
-    ENV.parent.mkdir(parents=True, exist_ok=True)
-    ENV.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        rows = ENV.read_text(encoding="utf-8-sig").splitlines() if ENV.exists() else []
+        at = [i for i, row in enumerate(rows) if row.strip().partition("=")[0].strip() == name]
+        if at:
+            rows[at[-1]] = f"{name}={value}"
+        else:
+            rows.append(f"{name}={value}")
+        ENV.parent.mkdir(parents=True, exist_ok=True)
+        ENV.write_text("\n".join(rows) + "\n", encoding="utf-8")
     CONFIG[name] = value
     if name == "ZERODIVE_USE_SYSTEM_KEYS" and value == "1":
         for p in (*PROVIDERS.values(), *SPEECH_ONLY.values()):
@@ -290,7 +298,8 @@ def save_env(name: str, value: str) -> None:
 
 
 def unset_env(name: str) -> None:
-    """Remove one setting from .env and CONFIG."""
+    """Remove one setting from the encrypted DPAPI vault, .env, and CONFIG."""
+    secrets.delete_secret(secrets.vault_for(ENV), name)
     if ENV.exists():
         rows = [row for row in ENV.read_text(encoding="utf-8-sig").splitlines() if row.strip().partition("=")[0].strip() != name]
         ENV.write_text(("\n".join(rows) + "\n") if rows else "", encoding="utf-8")
@@ -301,12 +310,30 @@ def unset_env(name: str) -> None:
 
 
 def load_env(path: Path = ENV) -> None:
-    """Keys set in Windows for other tools are left alone unless .env says ZERODIVE_USE_SYSTEM_KEYS=1."""
+    """Load settings from .env and decrypt API keys from the Windows DPAPI vault (auto-migrating legacy plaintext keys)."""
+    vp = secrets.vault_for(path)
+    secrets.migrate_env_file(path, vp)
     if path.exists():
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             name, eq, value = line.strip().partition("=")
             if eq and not name.startswith("#") and value.strip():
                 CONFIG[name.strip()] = value.strip().strip("\"'")
+    vault_secrets = secrets.load_vault(vp)
+    for k, v in vault_secrets.items():
+        if v:
+            CONFIG[k] = v
+    if CONFIG.get("ZERODIVE_CUSTOM_PROVIDERS"):
+        try:
+            items = json.loads(CONFIG["ZERODIVE_CUSTOM_PROVIDERS"])
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and str(item.get("api_key", "")).startswith("vault:"):
+                        ref = str(item["api_key"])[6:]
+                        if ref in vault_secrets:
+                            item["api_key"] = vault_secrets[ref]
+                CONFIG["ZERODIVE_CUSTOM_PROVIDERS"] = json.dumps(items, ensure_ascii=False)
+        except (ValueError, TypeError):
+            pass
     if CONFIG.get("ZERODIVE_USE_SYSTEM_KEYS") == "1":
         for p in (*PROVIDERS.values(), *SPEECH_ONLY.values()):
             if p.key and os.environ.get(p.key):
@@ -558,14 +585,16 @@ def list_models(provider: str) -> list[Offer]:
 
 
 def _reason(problem: str) -> str:
-    """The sentence inside a provider's error message."""
+    """The sentence inside a provider's error message (always redacted of secrets)."""
+    active = [v for k, v in CONFIG.items() if secrets.is_secret_key(k) and v]
     try:
         found = json.loads(problem)
         found = found[0] if isinstance(found, list) else found
         found = found.get("error", found)
-        return str(found.get("message") or found) if isinstance(found, dict) else str(found)
+        msg = str(found.get("message") or found) if isinstance(found, dict) else str(found)
+        return secrets.redact_secrets(msg, active)
     except (ValueError, AttributeError, IndexError):
-        return problem
+        return secrets.redact_secrets(problem, active)
 
 
 UNSENT = "\n(The screenshot could not be sent, so you see only these words. Do not guess what a picture would show)"

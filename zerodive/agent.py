@@ -24,7 +24,7 @@ from .script import Action, BadLine, Target, parse, place_named, whole
 from .system import MAC, desktop
 from .pointing import is_small, points, under
 from .voice import means_stop, plain, unfinished
-from . import benchmark, brief, cache, ground, webosu
+from . import benchmark, brief, cache, ground, secrets, webosu
 
 _INSTRUCTIONS = """You are ZeroDive. You operate a Windows PC for its user. You are given a task, what has been done, and the screen as a list of controls.
 Reply ONLY with actions, one per line, no other text. Each line runs as soon as you finish writing it.
@@ -1288,7 +1288,9 @@ class Agent:
     def _write(self, **entry) -> None:
         if self.log and not self.log.closed:
             try:
-                self.log.write(json.dumps({"t": round(time.perf_counter() - self.start, 3), **entry}, ensure_ascii=False) + "\n")
+                active = [v for k, v in CONFIG.items() if secrets.is_secret_key(k) and v]
+                safe = secrets.redact_obj({"t": round(time.perf_counter() - self.start, 3), **entry}, active)
+                self.log.write(json.dumps(safe, ensure_ascii=False) + "\n")
                 self.log.flush()
             except ValueError:
                 pass                     # the task ended just now, and this came from beside it

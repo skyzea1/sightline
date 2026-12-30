@@ -134,18 +134,13 @@ jobs:
           $portable = "dist/ZeroDive-$tag-Portable.exe"
           $setup = "dist/ZeroDive-$tag-Setup.exe"
           $prev = (git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
-          $commits = if ($prev) {
-            git log "$prev..HEAD" --pretty=format:"- %s (%h)"
-          } else {
-            git log -n 10 --pretty=format:"- %s (%h)"
-          }
-          $changelog = if ($commits) { ($commits -join "`n") } else { "- Maintenance build" }
-          $compare = if ($prev) { "`n`n**Full Changelog:** https://github.com/${{ github.repository }}/compare/$prev...$tag" } else { "" }
-          $notes = "## What's Changed in $tag`n`n$changelog$compare`n`n### Downloads`n- **Installer:** ``ZeroDive-$tag-Setup.exe`` — installs per-user into ``%LOCALAPPDATA%\Programs\ZeroDive`` (no Admin required, Start Menu shortcut, clean uninstaller, supports in-app updates).`n- **Portable:** ``ZeroDive-$tag-Portable.exe`` — single-file standalone app, run anywhere with no installation.`n- **Checksums:** ``SHA256SUMS.txt`` — SHA-256 verification for both files.`n`n---`n*No Python required. User settings and API keys are stored in ``%LOCALAPPDATA%\ZeroDive``.*"
+          python scripts/release_notes.py --tag $tag --prev "$prev" --repo "${{ github.repository }}" --changelog CHANGELOG.md --checksums dist/SHA256SUMS.txt --out dist/RELEASE_NOTES.md
+          if ($LASTEXITCODE -ne 0) { throw "Failed to generate release notes" }
+          Get-Content dist/RELEASE_NOTES.md
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
-            gh release edit $tag --notes $notes
+            gh release edit $tag --notes-file dist/RELEASE_NOTES.md
             gh release upload $tag $setup $portable dist/SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag $setup $portable dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Installer & Portable)" --notes $notes
+            gh release create $tag $setup $portable dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Installer & Portable)" --notes-file dist/RELEASE_NOTES.md
           }

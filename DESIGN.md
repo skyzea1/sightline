@@ -168,3 +168,13 @@ Use Python first. Most of the time goes on waiting for the model, so a faster la
 - Windows-MCP [#383](https://github.com/CursorTouch/Windows-MCP/issues/383), [#655](https://github.com/CursorTouch/Windows-MCP/issues/655), [#660](https://github.com/CursorTouch/Windows-MCP/issues/660)
 - Cua Driver [#3355](https://github.com/trycua/cua/issues/3355), [#8102](https://github.com/trycua/cua/issues/8102), [#9666](https://github.com/trycua/cua/issues/9666)
 - Models: [GUI-Owl-1.5](https://huggingface.co/mPLUG/GUI-Owl-1.5-8B-Instruct), [UI-Venus-2-9B](https://huggingface.co/inclusionAI/UI-Venus-2-9B), [Holo4-35B-A3B](https://huggingface.co/Hcompany/Holo4-35B-A3B)
+
+
+## 8. Fork Architecture Additions (`skyzea1/zero-dive`)
+
+Building on the upstream MIT design, this Windows fork adds:
+
+- **Universal Prompt Caching & Batch Compaction (`zerodive/cache.py`):** Append-only multi-turn conversation history, deterministic sorted-key JSON serialization, unchanged-screen deduplication, centralized per-provider `cache_adapter`, universal cached-token telemetry normalization, dynamic `/models` context-window tracking, and 80% high-water-mark single-shot batch compaction.
+- **Background Multitasking & Click-Through Ghost Cursor (`zerodive/eyes.py`, `zerodive/runner.py`, `zerodive/overlay.py`):** Cached `IUIAutomationElement` references per pinned `HWND` for background `InvokePattern` / `ValuePattern.SetValue`, inactive Chromium `TabItem` focus, and a click-through `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE` virtual ghost cursor overlay.
+- **Encrypted API Key Vault (`zerodive/secrets.py`):** Windows DPAPI (`CryptProtectData`) user-profile encrypted storage in `%LOCALAPPDATA%\ZeroDive\secrets.dpapi`, seamless legacy `.env` auto-migration, and automatic secret redaction across logs, errors, and chat history.
+- **Telemetry Popovers, Tray Integration & In-App Updater (`zerodive/app.py`, `zerodive/panel.py`, `zerodive/updater.py`):** Below-panel dark-charcoal telemetry popovers, minimize-to-tray on `×`, Inno Setup per-user Windows installer, and SHA-256 verified in-app updates.

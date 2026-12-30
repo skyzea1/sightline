@@ -2,6 +2,12 @@
 
 ZeroDive is under the [MIT license](LICENSE). It includes the following file made by others, which stays under its own license.
 
+## Upstream Project (ZeroTheGOAT/zero-dive)
+
+- **Source:** https://github.com/ZeroTheGOAT/zero-dive
+- **License:** MIT (Copyright (c) 2026 ZeroTheGOAT — see [LICENSE](LICENSE))
+- **Notes:** `skyzea1/zero-dive` is an independently maintained, security-audited Windows fork extending the original codebase with encrypted DPAPI key storage, universal prompt caching, background UIA multitasking with a virtual ghost cursor, cloud STT/TTS providers, and a standalone Windows Installer.
+
 ## Silero VAD
 
 - **File:** `zerodive/silero_vad_v6.onnx`, the model that detects whether somebody is speaking

@@ -963,6 +963,7 @@ class Runner(Reflex):
                 self._keep_open(scene, [(x, y)])
                 self._guard("click", control.name or a.name or "", win=scene.window)
                 invoked = [False]
+                self._ghost(control, x, y, "click")
                 def _do_uia():
                     invoked[0] = self.eyes.invoke_control(control, x, y)
                 cand = self._react(scene, None, _do_uia, background=True)
@@ -1198,6 +1199,14 @@ class Runner(Reflex):
         if self.overlay:
             self.overlay.flash(control.rect if control else (x - 18, y - 18, x + 18, y + 18))
 
+    def _ghost(self, control: Control | None, x: int, y: int, kind: str = "click") -> None:
+        """Show a click-through virtual ghost cursor at a background UIA target when enabled."""
+        from .models import CONFIG
+        if self.overlay and CONFIG.get("ZERODIVE_GHOST_CURSOR", "1") != "0":
+            rect = control.rect if control else (x - 18, y - 18, x + 18, y + 18)
+            if hasattr(self.overlay, "ghost"):
+                self.overlay.ghost(rect, kind, x, y)
+
     def _in_training(self) -> bool:
         """An aim trainer is in front and holds the pointer. Nothing can be clicked there: a click is a shot."""
         front = desktop.foreground()
@@ -1402,6 +1411,7 @@ class Runner(Reflex):
                     raise Miss(reason)
                 if not self._is_command_line(scene):
                     body = a.text.rstrip("\n")
+                    self._ghost(control, *control.center, "type")
                     if self.eyes.set_value(control, body):
                         want = _flat(body)
                         after = self._scene(0.6)

@@ -1,0 +1,88 @@
+# Changelog
+
+All notable changes to this fork (`skyzea1/zero-dive`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
+
+## [v1.1.6] - 2026-12-30
+
+### New Features
+- **Click-through Virtual Ghost Cursor (UIA mode):** Renders a non-blocking, translucent glowing pointer + ripple ring + element highlight (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) whenever ZeroDive performs a background cursorless `click` or `type`, so you can see exactly where the agent acts without losing control of your mouse.
+- **Settings toggle for Ghost Cursor:** Added **Show virtual cursor in UIA mode** (`On` / `Off`, default `On`) under **Settings → Advanced & API settings**.
+
+### Security
+- **Windows DPAPI Encrypted API Key Vault (`zerodive/secrets.py`):** All provider API keys (`*_API_KEY`, `*_TOKEN`, `*_SECRET`) are now encrypted at rest using Windows `CryptProtectData` tied to your Windows user profile (`%LOCALAPPDATA%\ZeroDive\secrets.dpapi`).
+- **Seamless auto-migration:** Legacy plaintext API keys found in `.env` or `ZERODIVE_CUSTOM_PROVIDERS` are automatically migrated into the encrypted DPAPI vault on startup and stripped from `.env` (with optional `ZERODIVE_ENV_PLAINTEXT=1` dev override).
+- **Universal secret redaction:** Active API keys and common key patterns (`sk-...`, `fw_...`, `gsk_...`, `AIza...`, `Bearer ...`) are automatically scrubbed from session JSONL logs, error messages, and saved chat histories.
+
+### Documentation & Tooling
+- **Clean GitHub Release Notes (`scripts/release_notes.py`):** Replaced repetitive Downloads/footer boilerplate with grouped changelog summaries and inline `### Checksums (SHA-256)` blocks in every release.
+- **Full Documentation Overhaul:** Updated `README.md`, `DESIGN.md`, `THIRD_PARTY_NOTICES.md`, and added dedicated guides for [Background Multitasking](docs/MULTITASKING.md), [Prompt Caching & Compaction](docs/CACHING_AND_CONTEXT.md), [Telemetry Status Bar](docs/TELEMETRY.md), and [Security & Key Storage](docs/SECURITY.md).
+
+## [v1.1.5] - 2026-12-30
+
+### Performance & Caching
+- **Universal Prompt-Caching Core (`zerodive/cache.py`):** Strictly append-only multi-turn conversation history, deterministic sorted-key JSON serialization, zero volatile prefix fields, and automatic deduplication of unchanged `Screen & controls` UIA trees.
+- **Centralized `cache_adapter`:** Attaches protocol-specific cache hints per provider—`x-session-affinity` for Fireworks, `cache_control: {"type": "ephemeral"}` for Anthropic and OpenRouter Claude models, `prompt_cache_key` for OpenAI/Codex, and clean OpenAI-compatible payloads for DeepSeek, Gemini, Moonshot, Groq, Ollama, LM Studio, and Custom endpoints.
+- **Universal Cache Telemetry Normalizer:** Extracts cached token counts from OpenAI/Fireworks `prompt_tokens_details`, DeepSeek `prompt_cache_hit_tokens`, Anthropic `cache_read_input_tokens`, Gemini `cachedContentTokenCount`, Moonshot `cached_tokens`, Codex `cachedInputTokens`, and Fireworks response headers.
+- **Auto Model Context & 80% High-Water-Mark Batch Compaction:** Added `Auto (Follow model context)` as the default Chat memory setting with output headroom reservation and single-shot batch compaction at 80% usage.
+
+### UI/UX Improvements
+- **Minimize to System Tray on `×`:** Clicking the floating bar's `×` button now minimizes cleanly to the Windows system tray instead of exiting completely.
+
+## [v1.1.4] - 2026-12-30
+
+### New Features
+- **True Background Multitasking:** Pinned target `HWND` and Chromium `TabItem` tracking with cached `IUIAutomationElement` references for background `ValuePattern.SetValue` (`type`) and `InvokePattern` (`click`) even when the browser is covered by another app.
+- **Inactive Browser Tab Focus:** `focus "<title>"` searches open browser `TabItem`s and switches tabs in the background instead of failing with `no such window`.
+
+### Bug Fixes
+- Fixed false `"the user took the mouse or keyboard"` aborts and `Submit` hangs while multitasking in another application.
+- Fixed status pill text clipping against the microphone icon with pixel-fitted ellipsis and clickable `"Paused · Click to resume"`.
+
+## [v1.1.3] - 2026-12-30
+
+### Bug Fixes
+- Fixed click-to-edit and drag-to-select inside multi-line input in the floating prompt bar, plus `Up`/`Down` cursor navigation when screen reader support is enabled.
+
+## [v1.1.2] - 2026-12-30
+
+### Bug Fixes
+- Fixed AssemblyAI TTS WAV payload (`container: "wav"`, `encoding: "pcm_s16le"`) and added streaming-safe WAV/PCM decoding across AssemblyAI, Speechmatics, and Deepgram.
+- Replaced hardcoded thinking-effort lists with API-driven, model-aware reasoning levels and dynamic error learning.
+
+## [v1.1.1] - 2026-12-30
+
+### New Features
+- Added persistent local Chat History (`%LOCALAPPDATA%\ZeroDive\chats\`) with **Settings → Chat history** viewer.
+
+### Bug Fixes
+- Fixed `"The window in front kept changing"` false positives caused by ZeroDive's own PIDs, removed slow YouTube `FindFirst(4)` UIA stalls, and added cursor snap-back grace windows.
+
+## [v1.1.0] - 2026-12-30
+
+### Performance & Caching
+- Introduced `Keep mine (UIA + snap)` cursorless mode, lazy-spawned `Overlay` / `ControlReader` / `dxcam`, idle RAM trimming, and adaptive animation/polling timers.
+
+## [v1.0.9] - 2026-12-30
+
+### UI/UX Improvements
+- Redesigned the telemetry footer pills and floating dark-charcoal below-panel popovers (**Session statistics**, **Token usage**, **Context used**) with hover-intent delays, click-to-pin, and `Esc` dismissal.
+
+## [v1.0.8] - 2026-12-30
+
+### New Features
+- Added Inno Setup per-user Windows Installer (`ZeroDive-vX.Y.Z-Setup.exe`) alongside the standalone Portable EXE, versioned release filenames, and AST undefined-global CI safety tests.
+
+## [v1.0.7] - 2026-12-30
+
+### New Features
+- Added Deepgram STT (`nova-3`, `nova-2`, `whisper-large`) and Deepgram Aura-2 Cloud TTS voices.
+
+## [v1.0.6] - 2026-12-30
+
+### New Features
+- Added AssemblyAI and Speechmatics STT/TTS, Local Model RAM Manager (unload/delete Moonshine & Kokoro), built-in prompt viewer/editor, and Fireworks 6-level thinking effort support.
+
+## [v1.0.0 – v1.0.5] - 2026-12-29
+
+### New Features
+- Initial audited fork of `ZeroTheGOAT/zero-dive`, standalone cloud-built Windows EXE with full GUI settings, system tray integration, and in-app GitHub Releases auto-updater.

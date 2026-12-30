@@ -565,6 +565,9 @@ class Panel:
         cur = CONFIG.get("ZERODIVE_CURSOR_MODE", "keep")
         y = self._row(c, y, "adv-cursor", "Mouse cursor", lambda: self._cycle_env("ZERODIVE_CURSOR_MODE", ("keep", "snap", "glide"), "keep"), cur_labels.get(cur, cur),
                       info="Keep mine (default): clicks native buttons/tabs/checkboxes via UI Automation without moving your mouse, and snaps your cursor right back after visual clicks. Snap-back only: skips UIA invoke. Normal: visible animated glide.")
+        ghost_on = CONFIG.get("ZERODIVE_GHOST_CURSOR", "1") != "0"
+        y = self._row(c, y, "adv-ghost", "Show virtual cursor in UIA mode", lambda: (models.save_env("ZERODIVE_GHOST_CURSOR", "0" if ghost_on else "1"), self.advanced()), "On" if ghost_on else "Off",
+                      info="Shows a non-blocking, click-through glowing ghost cursor + ripple where ZeroDive clicks or types in background UIA mode, without moving your real mouse.")
         y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
                       info="Click to toggle On/Off. Shows compact turns/steps, tok/s, token usage, cache hit %, and context usage ring at the bottom of the card.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),

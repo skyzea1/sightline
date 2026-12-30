@@ -86,6 +86,7 @@ class _Painter:
         self.items: list[Drawing] = []
         self.born: dict[int, float] = {}
         self.ripple: tuple | None = None
+        self.ghost: tuple | None = None      # (x, y, rect, kind, begun) virtual ghost cursor for UIA mode
         self.trail: list[tuple] = []     # where ZeroDive moved the pointer: x, y, when
         self.shown = False
         self.moving = False              # an animation is going on
@@ -196,7 +197,35 @@ class _Painter:
                 ring = [(x + r * math.cos(i / 32 * math.tau), y + r * math.sin(i / 32 * math.tau)) for i in range(33)]
                 c.ink(ring, ink.COLOURS["blue"], 3 * u, 1 - k)
                 self.moving = True
-        wanted = bool(self.items or self.ripple or self.trail)
+        if self.ghost:
+            gx, gy, grect, gkind, begun = self.ghost
+            k = (now - begun) / 0.55
+            if k >= 1:
+                self.ghost = None
+            else:
+                fade = 1.0 - (k ** 1.6)
+                accent = 0x38BDF8 if gkind == "click" else 0xA78BFA
+                tip_col = 0x7DD3FC if gkind == "click" else 0xC4B5FD
+                if grect and grect[2] > grect[0] and grect[3] > grect[1]:
+                    l, t, r, b = grect
+                    c.ink([(l, t), (r, t), (r, b), (l, b), (l, t)], accent, 2.0 * u, 0.55 * fade)
+                rad = (6 + 20 * k) * u
+                ring = [(gx + rad * math.cos(i / 28 * math.tau), gy + rad * math.sin(i / 28 * math.tau)) for i in range(29)]
+                c.ink(ring, accent, 2.5 * u, 0.85 * fade)
+                ptr = [
+                    (gx, gy),
+                    (gx, gy + 18 * u),
+                    (gx + 5 * u, gy + 14 * u),
+                    (gx + 9 * u, gy + 21 * u),
+                    (gx + 12 * u, gy + 19.5 * u),
+                    (gx + 8 * u, gy + 12.5 * u),
+                    (gx + 14 * u, gy + 12 * u),
+                    (gx, gy),
+                ]
+                c.ink(ptr, 0x0B1220, 3.6 * u, 0.75 * fade)
+                c.ink(ptr, tip_col, 2.0 * u, 0.95 * fade)
+                self.moving = True
+        wanted = bool(self.items or self.ripple or self.trail or self.ghost)
         if wanted or self.shown:
             c.show()
         if wanted != self.shown:
@@ -214,6 +243,9 @@ class _Painter:
             self.trail.append((*value, time.perf_counter()))
         elif kind == "flash":
             self.ripple = ((value[0] + value[2]) / 2, (value[1] + value[3]) / 2, time.perf_counter())
+        elif kind == "ghost":
+            gx, gy, grect, gkind = value
+            self.ghost = (gx, gy, grect, gkind, time.perf_counter())
 
 
 def _bounds(points: list) -> Rect:
@@ -295,6 +327,12 @@ class Overlay:
 
     def flash(self, rect: Rect) -> None:
         self._send("flash", rect, spawn=False)
+
+    def ghost(self, rect: Rect, kind: str = "click", x: int | None = None, y: int | None = None) -> None:
+        """Render a click-through virtual ghost cursor + ripple at a UIA target without stealing the real mouse."""
+        cx = x if x is not None else (rect[0] + rect[2]) // 2
+        cy = y if y is not None else (rect[1] + rect[3]) // 2
+        self._send("ghost", (cx, cy, rect, kind), spawn=True)
 
     def close(self) -> None:
         if self._proc is None:

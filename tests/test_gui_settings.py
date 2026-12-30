@@ -200,7 +200,7 @@ def test_no_undefined_globals_in_core_modules():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "zerodive"
-    for fname in ("cache.py", "models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
+    for fname in ("cache.py", "secrets.py", "models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
         src_text = (root / fname).read_text(encoding="utf-8")
         tree = ast.parse(src_text, fname)
         mod = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__", "__spec__"}
@@ -773,3 +773,106 @@ def test_v115_prompt_caching_context_compaction_and_tray():
     )
     app_mod.App.hide_to_tray(fake_app)
     assert called == {"toggle": 1, "quit": 0}
+
+
+def test_v116_dpapi_secrets_ghost_cursor_and_release_notes(tmp_path, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+    from zerodive import eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script, secrets
+
+    # 1. Encrypted DPAPI vault round-trip + seamless plaintext .env migration & stripping
+    env_file = tmp_path / ".env"
+    vault_file = secrets.vault_for(env_file)
+    env_file.write_text(
+        "ZERODIVE_VISION=auto\n"
+        "OPENAI_API_KEY=sk-proj-supersecret123456\n"
+        "FIREWORKS_API_KEY=fw_live_abcdef987654321\n"
+        "ZERODIVE_BASE_URL=https://example.com/v1\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("ZERODIVE_ENV_PLAINTEXT", raising=False)
+    monkeypatch.setattr(models, "ENV", env_file)
+    monkeypatch.setattr(models, "CONFIG", {})
+    models.load_env(env_file)
+
+    assert models.CONFIG["OPENAI_API_KEY"] == "sk-proj-supersecret123456"
+    assert models.CONFIG["FIREWORKS_API_KEY"] == "fw_live_abcdef987654321"
+    assert models.CONFIG["ZERODIVE_VISION"] == "auto"
+    # Plaintext secrets must be stripped from .env and stored encrypted in secrets.dpapi
+    env_after = env_file.read_text(encoding="utf-8")
+    assert "sk-proj-supersecret123456" not in env_after
+    assert "fw_live_abcdef987654321" not in env_after
+    assert "ZERODIVE_VISION=auto" in env_after
+    assert vault_file.exists()
+    vault_raw = vault_file.read_text(encoding="utf-8")
+    assert "sk-proj-supersecret123456" not in vault_raw
+    assert ("dpapi:" in vault_raw) or ("vault600:" in vault_raw)
+
+    # save_env & unset_env route secret keys through encrypted vault only
+    models.save_env("ANTHROPIC_API_KEY", "sk-ant-secretvalue999888")
+    assert models.CONFIG["ANTHROPIC_API_KEY"] == "sk-ant-secretvalue999888"
+    assert "sk-ant-secretvalue999888" not in env_file.read_text(encoding="utf-8")
+    models.unset_env("ANTHROPIC_API_KEY")
+    assert "ANTHROPIC_API_KEY" not in models.CONFIG
+    assert "ANTHROPIC_API_KEY" not in secrets.load_vault(vault_file)
+
+    # 2. Universal secret redaction in logs, error messages, and nested dicts
+    raw_log = "Request failed Authorization: Bearer sk-proj-supersecret123456 key=fw_live_abcdef987654321 AIzaSyD1234567890abcdefghij"
+    redacted = secrets.redact_secrets(raw_log, ["sk-proj-supersecret123456", "fw_live_abcdef987654321"])
+    assert "sk-proj-supersecret123456" not in redacted
+    assert "fw_live_abcdef987654321" not in redacted
+    assert "AIzaSyD1234567890abcdefghij" not in redacted
+    assert "[REDACTED]" in redacted
+    red_obj = secrets.redact_obj({"OPENAI_API_KEY": "raw-val", "msg": "err sk-proj-supersecret123456"}, ["sk-proj-supersecret123456"])
+    assert red_obj["OPENAI_API_KEY"] == "[REDACTED]" and "supersecret" not in red_obj["msg"]
+
+    # 3. Click-through virtual ghost cursor fires in UIA mode when On (default) and is silent when Off
+    ghost_events = []
+    fake_overlay = SimpleNamespace(
+        ghost=lambda rect, kind="click", x=None, y=None: ghost_events.append((kind, rect, x, y)),
+        flash=lambda rect: None,
+        marks=lambda items: None,
+    )
+    win = SimpleNamespace(hwnd=500, title="Form Autofill Demo", exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(0, 0, 1000, 700), pid=555)
+    c_edit = eyes_mod.Control(id=10, role="edit", name="Name:", rect=(100, 100, 300, 130), value="", key=(9, 10), hwnd=500)
+    c_btn = eyes_mod.Control(id=11, role="button", name="Next", rect=(100, 160, 180, 190), value="", key=(9, 11), hwnd=500)
+
+    class _FakeEyes:
+        def scene(self, timeout=0.6, hwnd=0):
+            return eyes_mod.Scene(win, [c_edit, c_btn], False, True, 1.0)
+        def set_value(self, c, text):
+            return True
+        def invoke_control(self, c, x=-1, y=-1):
+            return True
+
+    monkeypatch.setitem(models.CONFIG, "ZERODIVE_CURSOR_MODE", "keep")
+    monkeypatch.setitem(models.CONFIG, "ZERODIVE_GHOST_CURSOR", "1")
+    monkeypatch.setattr(runner_mod.desktop, "exists", lambda hw: hw == 500)
+    monkeypatch.setattr(runner_mod.desktop, "shown", lambda hw: hw == 500)
+    monkeypatch.setattr(runner_mod.desktop, "foreground", lambda: 999)
+    r = runner_mod.Runner(_FakeEyes(), hands_mod.Hands(watch_user=False), overlay=fake_overlay)
+    r.pinned_hwnd = 500
+    r.seen = r._scene()
+    assert r.run(script.parse('type #10 "Alice"')).status == "ok"
+    assert r.run(script.parse('click #11')).status in ("ok", "weak")
+    assert [e[0] for e in ghost_events] == ["type", "click"]
+
+    ghost_events.clear()
+    monkeypatch.setitem(models.CONFIG, "ZERODIVE_GHOST_CURSOR", "0")
+    assert r.run(script.parse('type #10 "Bob"')).status == "ok"
+    assert ghost_events == []
+
+    # 4. Release notes script: rich grouped changelog + inline SHA-256 checksums, zero Downloads/footer boilerplate
+    rn_path = Path(__file__).resolve().parents[1] / "scripts" / "release_notes.py"
+    spec = importlib.util.spec_from_file_location("release_notes", rn_path)
+    rn = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rn)
+    sample_cl = "## [v1.1.6] - 2026-12-30\n\n### New Features\n- Virtual ghost cursor\n\n### Security\n- Windows DPAPI vault\n\n## [v1.1.5]\n- Older item\n"
+    sample_sha = "aaaa1111  ZeroDive-v1.1.6-Portable.exe\nbbbb2222  ZeroDive-v1.1.6-Setup.exe\n"
+    notes = rn.build_release_notes("v1.1.6", "v1.1.5", "skyzea1/zero-dive", sample_cl, sample_sha)
+    assert "### New Features" in notes and "### Security" in notes and "Older item" not in notes
+    assert "### Checksums (SHA-256)" in notes and "aaaa1111  ZeroDive-v1.1.6-Portable.exe" in notes
+    assert "### Downloads" not in notes
+    assert "%LOCALAPPDATA%\\ZeroDive" not in notes
+    assert "https://github.com/skyzea1/zero-dive/compare/v1.1.5...v1.1.6" in notes
