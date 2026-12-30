@@ -615,7 +615,9 @@ def test_v114_background_multitasking_tab_focus_and_status_clip(monkeypatch):
     monkeypatch.setattr(runner_mod.desktop, "pid_of", lambda hw: 222 if hw == 200 else 999)
     monkeypatch.setattr(runner_mod.desktop, "exe_of", lambda pid: "msedge.exe" if pid == 222 else "antigravity.exe")
 
-    r = runner_mod.Runner(_FakeEyes(), h)
+    def _no_confirm(q):
+        raise AssertionError(f"unexpected confirm prompt: {q}")
+    r = runner_mod.Runner(_FakeEyes(), h, confirm=_no_confirm)
     r.task = "fill up this form and then open yt and play 1st vid"
 
     # 1. focus resolves inactive browser TabItem even though Edge's window title is "Other Tab - Microsoft Edge"

@@ -846,10 +846,10 @@ class Runner(Reflex):
     # --- safety ---------------------------------------------------------------------------
     def _ask(self, question: str, refused: str, kinds: set[str] = frozenset(), place: str = "") -> None:
         """May I? Not again if the user has allowed this kind of thing, in this program, for the whole task."""
-        front = desktop.foreground()
+        front = self.pinned_hwnd or desktop.foreground()
         place = place.lower() or (desktop.exe_of(desktop.pid_of(front)).lower() if front else "")
         if kinds & {"confirm", "accept"}:                # such a button can be about anything, so it is only for this window
-            place += "|" + desktop.title(front)
+            place += "|" + (self.pinned_tab or desktop.title(front))
         if self.allowed.covers(kinds, place):
             return
         if refused in self.refused:
@@ -888,7 +888,7 @@ class Runner(Reflex):
             # Allow explicitly requested Submit on benign demo/autocomplete/test forms without stalling
             if (re.fullmatch(r"submit", label.strip(), re.I)
                     and re.search(r"\b(fill|submit)\b", self.task, re.I)
-                    and re.search(r"demo|autocomplete|example|form-fill|test|localhost", w_title, re.I)):
+                    and re.search(r"demo|autocomplete|example|form-fill|test|localhost", f"{w_title} {self.pinned_tab}", re.I)):
                 return
             self.hands.on_pause(False)       # never leave confirmation hidden behind "Waiting for your input"
             self._ask(f'ZeroDive wants to {what} "{label[:80]}"\nin "{w_title[:80]}"',
