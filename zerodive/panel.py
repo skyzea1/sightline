@@ -5,7 +5,10 @@ import threading
 import tkinter as tk
 from tkinter import font as tkfont
 
-from . import models, natural
+from pathlib import Path
+import sys
+
+from . import models, natural, updater
 from .look import BACK, KEY, NEXT, TICK, font, on_canvas
 from .models import CONFIG, EARS, PC_EARS, PROVIDERS, SPEECH, TITLES, ModelError, Offer, provider_of
 from .system import MAC, PC, desktop
@@ -25,6 +28,7 @@ class Panel:
         self.trying = ""                    # the model that is being tried out
         self.ears_note, self.ears_bad = "", False      # the line under the transcription model
         self.voice_note, self.voice_bad = "", False    # the line under the voices
+        self.update_note, self.update_bad, self.updating = "", False, False
         self.ears = False                   # the pages are about the transcription model
         self.provider = ""                  # the one whose models are listed
         self.offers: dict[tuple, list[Offer]] = {}     # by what they are for and the provider
@@ -149,7 +153,7 @@ class Panel:
     def back(self) -> None:
         if self.page == "main":
             self.close()
-        elif self.page in ("providers", "voices", "mic", "advanced"):
+        elif self.page in ("providers", "voices", "mic", "advanced", "updates"):
             self.main()
         elif self.page == "custom_key":
             self.advanced()
@@ -350,6 +354,8 @@ class Panel:
         y = self._row(c, y, "subtitles", "Subtitles when I ask something", lambda: (app.toggle_subtitles(), self.main()), "On" if app.subtitles else "Off")
         y = self._row(c, y, "reader", "Screen reader support", lambda: (app.toggle_screen_reader(), self.main()), "On" if app.screen_reader else "Off")
         y = self._row(c, y, "advanced", "Advanced & API settings", self.advanced, mark=NEXT)
+        upd_val = f"Update {app.update_info.tag}" if app.update_info and updater.is_newer(app.update_info.tag) else updater.VERSION
+        y = self._row(c, y, "updates", "Check for updates", self.updates, upd_val, mark=NEXT)
         if self.keys:                       # with the mouse, these are the buttons on the bar
             y = self._row(c, y, "listen", "Microphone", lambda: (app.toggle_mic(), self.main()), "On" if app.ear and app.ear.on else "Off")
             y = self._row(c, y, "speak", "Speak the answers", lambda: (app.toggle_speaker(), self.main()), "On" if app.speaker else "Off")
@@ -440,6 +446,89 @@ class Panel:
         if CONFIG.get("ZERODIVE_API_KEY"):
             y3 = self._row(self.body, y3, "clear-custom-key", "Clear saved key", lambda: (models.unset_env("ZERODIVE_API_KEY"), self.advanced()))
         self._end(y, y3 + self.px(4))
+
+    def updates(self, refresh: bool = False) -> None:
+        """Check skyzea1/zero-dive for a newer ZeroDive.exe and update in place."""
+        self._begin("updates")
+        self.ears = False
+        head, c, px, y = self._title("Updates"), self.body, self.px, 0
+        info = self.app.update_info
+        has_new = bool(info and updater.is_newer(info.tag))
+        if refresh or (info is None and not self.update_note and not self.updating):
+            self.update_note, self.update_bad = "Checking GitHub releases\u2026", False
+            self._check_updates_now()
+        status = self.update_note or (
+            f"Version {info.tag} is available ({max(1, info.size // 1_000_000)} MB)." if has_new
+            else f"You are up to date ({updater.VERSION})."
+        )
+        msg = c.create_text(px(14), px(6), anchor="nw", width=self.wide - px(28),
+                            text=f"Current: {updater.VERSION}  \u00b7  {updater.REPO}\n{status}",
+                            font=self.fonts["small"], fill=BAD if self.update_bad else FAINT)
+        y = c.bbox(msg)[3] + px(12)
+        if has_new and not self.updating:
+            w, h = self.wide - px(8), px(34)
+            usual, bright = self._on(w, h, h // 2, BLUE, BG), self._on(w, h, h // 2, "#b4d9fb", BG)
+            plate = c.create_image(px(4), y, anchor="nw", image=usual, tags="do-update")
+            label = f"Update to {info.tag} & Restart" if models.FROZEN else f"Open {info.tag} on GitHub"
+            c.create_text(self.wide / 2, y + h / 2, text=label, fill=DARK, font=self.fonts["bold"], tags="do-update")
+            action = self._install_update if models.FROZEN else (lambda u=info.page_url: desktop.open_path(u))
+            self._press(c, "do-update", action, (plate, usual, bright), label)
+            y += h + px(8)
+        if not self.updating:
+            y = self._row(c, y, "recheck", "Check again", lambda: self.updates(refresh=True))
+            if info:
+                y = self._row(c, y, "open-rel", "View release on GitHub", lambda u=info.page_url: desktop.open_path(u))
+        self._end(head, y + px(4), 420)
+
+    def _check_updates_now(self) -> None:
+        turn = self.turn
+        def work():
+            try:
+                info = updater.check()
+                err = ""
+            except Exception as e:
+                info, err = None, f"Check failed: {str(e)[:120]}"
+            def show():
+                if info:
+                    self.app.update_info = info
+                    if updater.is_newer(info.tag):
+                        self.app.button_settings.hint = f"Update {info.tag} available"
+                self.update_note, self.update_bad = err, bool(err)
+                if self.shown and self.page == "updates" and self.turn == turn:
+                    self.updates()
+            self.app.ui.put(show)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_update(self) -> None:
+        info = self.app.update_info
+        if not info or self.updating:
+            return
+        self.updating = True
+        self.update_note, self.update_bad = f"Starting download of {info.tag}\u2026", False
+        self.updates()
+
+        def set_note(text: str, bad: bool = False):
+            def ui():
+                self.update_note, self.update_bad = text, bad
+                if self.shown and self.page == "updates":
+                    self.updates()
+            self.app.ui.put(ui)
+
+        def work():
+            try:
+                exe = Path(sys.executable).resolve()
+                staged = updater.download_and_verify(info, exe, progress=lambda t: set_note(t, False))
+                set_note(f"Applying {info.tag} and restarting\u2026", False)
+                updater.apply_and_restart(staged, exe)
+                self.app.ui.put(self.app.quit)
+            except Exception as e:
+                def fail():
+                    self.updating = False
+                    self.update_note, self.update_bad = f"Update failed: {str(e)[:160]}", True
+                    if self.shown and self.page == "updates":
+                        self.updates()
+                self.app.ui.put(fail)
+        threading.Thread(target=work, daemon=True).start()
 
     def mic(self) -> None:
         """After how many quiet minutes the microphone turns itself off."""

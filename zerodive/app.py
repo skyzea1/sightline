@@ -16,7 +16,7 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw, ImageTk
 
-from . import ink, models
+from . import ink, models, updater
 from .agent import NEW_CHAT_ASKED, NEW_WORDS, NO_REQUEST, NOT_MEANT, STOPPED, Agent, beside, complete, early_motion, first_steps, opens_first, steering, wants_answer
 from .allow import ALWAYS
 from .eyes import Eyes
@@ -132,6 +132,7 @@ class App:
         self.greeted = False
         self.screen_reader = bool(self.settings.get("screen_reader", False))       # tells everything in words, and works without a mouse
         self.reading = 0                           # which line of the chat was read last
+        self.update_info = None
         self._build()
         if problem:
             self._add("zerodive", problem)
@@ -142,6 +143,8 @@ class App:
         if voice:
             threading.Thread(target=self._load_voice, daemon=True).start()
         threading.Thread(target=self._hotkey, daemon=True).start()
+        if models.FROZEN:
+            threading.Thread(target=self._check_update_bg, daemon=True).start()
         self._poll()
         self._watch_front()
         if MAC:
@@ -406,6 +409,19 @@ class App:
             SETTINGS.write_text(json.dumps(self.settings), "utf-8")
         except OSError:
             pass                                   # only a convenience
+
+    def _check_update_bg(self) -> None:
+        try:
+            info = updater.check()
+        except Exception:
+            return
+        if updater.is_newer(info.tag):
+            def notify():
+                self.update_info = info
+                self.button_settings.hint = f"Update {info.tag} available"
+                if self.panel.shown and self.panel.page == "main":
+                    self.panel.main()
+            self.ui.put(notify)
 
     def _menu(self, _event=None) -> None:
         """Always there, also during a task or a question. Those wait until the settings are closed."""

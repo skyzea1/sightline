@@ -42,3 +42,52 @@ def test_fireworks_model_names(monkeypatch):
     assert by_id["accounts/fireworks/routers/deepseek-v4p1-turbo"].title == "deepseek-v4p1-turbo (router)"
     assert by_id["accounts/fireworks/routers/deepseek-v4p1-turbo"].vision is True
     assert by_id["accounts/fireworks/models/glm-5p4"].title == "glm-5p4"
+
+
+def test_updater_version_and_sha(tmp_path, monkeypatch):
+    import hashlib
+    import pytest
+    from zerodive import updater
+
+    assert updater.is_newer("v1.0.2", "v1.0.1") is True
+    assert updater.is_newer("v1.0.1", "v1.0.1") is False
+    assert updater.is_newer("v1.0.0", "v1.0.1") is False
+    assert updater.is_newer("v1.1.0", "v1.0.9") is True
+
+    payload = b"fake-exe-bytes"
+    good_sha = hashlib.sha256(payload).hexdigest()
+    assert updater.parse_sha256sums(f"{good_sha}  ZeroDive.exe\n") == good_sha
+    assert updater.parse_sha256sums("notahash ZeroDive.exe\n") == ""
+
+    class _FakeResp:
+        def __init__(self, text="", data=b""):
+            self.text = text
+            self._data = data
+            self.headers = {"content-length": str(len(data))}
+        def raise_for_status(self): pass
+        def iter_bytes(self, chunk_size=1024): yield self._data
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    info = updater.ReleaseInfo(
+        tag="v1.0.9",
+        exe_url="https://github.com/skyzea1/zero-dive/releases/download/v1.0.9/ZeroDive.exe",
+        sums_url="https://github.com/skyzea1/zero-dive/releases/download/v1.0.9/SHA256SUMS.txt",
+        size=len(payload),
+        page_url="https://github.com/skyzea1/zero-dive/releases/tag/v1.0.9",
+    )
+    target = tmp_path / "ZeroDive.exe"
+    target.write_bytes(b"old")
+
+    # Valid hash succeeds
+    monkeypatch.setattr(updater.httpx, "get", lambda *a, **k: _FakeResp(text=f"{good_sha}  ZeroDive.exe\n"))
+    monkeypatch.setattr(updater.httpx, "stream", lambda *a, **k: _FakeResp(data=payload))
+    staged = updater.download_and_verify(info, target)
+    assert staged.read_bytes() == payload
+
+    # Tampered hash is rejected and staged file removed
+    bad_sha = "0" * 64
+    monkeypatch.setattr(updater.httpx, "get", lambda *a, **k: _FakeResp(text=f"{bad_sha}  ZeroDive.exe\n"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        updater.download_and_verify(info, target)
+    assert not staged.exists()

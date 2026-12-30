@@ -1,0 +1,157 @@
+"""In-app self-updater for standalone ZeroDive.exe releases from skyzea1/zero-dive."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx
+
+from ._version import VERSION
+
+REPO = "skyzea1/zero-dive"
+
+
+@dataclass(frozen=True)
+class ReleaseInfo:
+    tag: str
+    exe_url: str
+    sums_url: str
+    size: int
+    page_url: str
+    notes: str = ""
+
+
+def parse_version(tag: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", tag or "")
+    return tuple(int(n) for n in nums)
+
+
+def is_newer(remote_tag: str, current_tag: str = VERSION) -> bool:
+    r, c = parse_version(remote_tag), parse_version(current_tag)
+    if not r or not c:
+        return bool(remote_tag) and remote_tag != current_tag
+    n = max(len(r), len(c))
+    return r + (0,) * (n - len(r)) > c + (0,) * (n - len(c))
+
+
+def _valid_release_url(url: str, repo: str = REPO) -> bool:
+    return url.startswith(f"https://github.com/{repo}/releases/download/")
+
+
+def parse_sha256sums(text: str, filename: str = "ZeroDive.exe") -> str:
+    for line in text.splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            name = parts[-1].lstrip("*")
+            if name.lower() == filename.lower():
+                return parts[0].lower()
+    return ""
+
+
+def check(repo: str = REPO) -> ReleaseInfo:
+    """Query the latest GitHub Release for this repository."""
+    r = httpx.get(
+        f"https://api.github.com/repos/{repo}/releases/latest",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "ZeroDive-Updater"},
+        timeout=15,
+        follow_redirects=True,
+    )
+    if r.status_code == 404:
+        raise RuntimeError("No releases published yet.")
+    r.raise_for_status()
+    data = r.json()
+    tag = str(data.get("tag_name") or "").strip()
+    page_url = str(data.get("html_url") or f"https://github.com/{repo}/releases")
+    notes = str(data.get("body") or "").strip()
+    exe_url = sums_url = ""
+    size = 0
+    for asset in data.get("assets") or []:
+        name = str(asset.get("name") or "")
+        url = str(asset.get("browser_download_url") or "")
+        if name.lower() == "zerodive.exe" and _valid_release_url(url, repo):
+            exe_url, size = url, int(asset.get("size") or 0)
+        elif name.lower() == "sha256sums.txt" and _valid_release_url(url, repo):
+            sums_url = url
+    if not tag or not exe_url:
+        raise RuntimeError("Latest release does not contain ZeroDive.exe.")
+    return ReleaseInfo(tag, exe_url, sums_url, size, page_url, notes)
+
+
+def download_and_verify(info: ReleaseInfo, target_exe: Path, progress=None, repo: str = REPO) -> Path:
+    """Download ZeroDive.exe next to target_exe and verify SHA-256 against SHA256SUMS.txt."""
+    if not _valid_release_url(info.exe_url, repo):
+        raise ValueError("Refused unexpected download URL.")
+    if not info.sums_url or not _valid_release_url(info.sums_url, repo):
+        raise ValueError("Release is missing SHA256SUMS.txt; refusing unverified update.")
+
+    if progress:
+        progress("Fetching checksums\u2026")
+    sums_resp = httpx.get(info.sums_url, headers={"User-Agent": "ZeroDive-Updater"}, timeout=20, follow_redirects=True)
+    sums_resp.raise_for_status()
+    expected = parse_sha256sums(sums_resp.text, "ZeroDive.exe")
+    if not expected:
+        raise ValueError("Could not find ZeroDive.exe hash in SHA256SUMS.txt.")
+
+    staged = target_exe.with_name(target_exe.name + ".new")
+    try:
+        staged.write_bytes(b"")
+    except OSError as e:
+        raise PermissionError(f"Cannot write to {target_exe.parent}: move ZeroDive.exe to a writable folder.") from e
+
+    seen = hashlib.sha256()
+    got, last_pct = 0, -1
+    try:
+        with httpx.stream("GET", info.exe_url, headers={"User-Agent": "ZeroDive-Updater"}, timeout=60, follow_redirects=True) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length") or info.size or 0)
+            with staged.open("wb") as f:
+                for chunk in r.iter_bytes(chunk_size=1 << 18):
+                    seen.update(chunk)
+                    f.write(chunk)
+                    got += len(chunk)
+                    if progress and total:
+                        pct = min(99, got * 100 // total)
+                        if pct != last_pct:
+                            last_pct = pct
+                            progress(f"Downloading {info.tag}\u2026 {pct}% ({got // 1_000_000}/{total // 1_000_000} MB)")
+        if progress:
+            progress("Verifying SHA-256\u2026")
+        if seen.hexdigest().lower() != expected:
+            staged.unlink(missing_ok=True)
+            raise ValueError("SHA-256 mismatch! Update rejected for safety.")
+        return staged
+    except Exception:
+        staged.unlink(missing_ok=True)
+        raise
+
+
+def apply_and_restart(staged: Path, target_exe: Path) -> None:
+    """Spawn a tiny detached helper script that waits for exit, swaps ZeroDive.exe, and restarts it."""
+    if sys.platform != "win32":
+        raise RuntimeError("Self-update restart is supported on Windows standalone builds only.")
+    bat = Path(tempfile.gettempdir()) / f"zerodive_update_{os.getpid()}.cmd"
+    src = str(staged.resolve()).replace("%", "%%")
+    dst = str(target_exe.resolve()).replace("%", "%%")
+    bat.write_text(
+        "@echo off\r\n"
+        "setlocal\r\n"
+        f'set "SRC={src}"\r\n'
+        f'set "DST={dst}"\r\n'
+        "for /L %%i in (1,1,45) do (\r\n"
+        '  move /Y "%SRC%" "%DST%" >nul 2>&1\r\n'
+        '  if not exist "%SRC%" goto launch\r\n'
+        "  timeout /t 1 /nobreak >nul\r\n"
+        ")\r\n"
+        ":launch\r\n"
+        'start "" "%DST%"\r\n'
+        'del "%~f0" >nul 2>&1\r\n',
+        encoding="utf-8",
+    )
+    flags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
+    subprocess.Popen(["cmd.exe", "/c", str(bat)], creationflags=flags, close_fds=True)

@@ -33,6 +33,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
 
+      - name: Stamp release version into zerodive/_version.py
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "VERSION = `"$tag`"`n" | Out-File -Encoding utf8 -NoNewline zerodive/_version.py
+          Get-Content zerodive/_version.py
+
       - name: Run unit tests for GUI settings and models
         shell: pwsh
         run: |
