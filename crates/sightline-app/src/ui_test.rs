@@ -29,11 +29,11 @@ fn check_pill(dir: &Path, win: &Window) -> Result<()> {
     let mut file = fs::File::create(dir.join("native.rgba"))?;
     file.write_all(&(width as u32).to_le_bytes())?;
     file.write_all(&(height as u32).to_le_bytes())?;
-    for pixel in frame.rgb.chunks_exact(3) {
-        file.write_all(&[pixel[0], pixel[1], pixel[2], 255])?;
+    for pixel in frame.rgb.as_chunks::<3>().0.iter() {
+        file.write_all(&[pixel [0], pixel[1], pixel[2], 255])?;
     }
     for (y, row) in frame.rgb.chunks_exact(3 * width).enumerate() {
-        let dark = row.chunks_exact(3).filter(|p| p.iter().all(|c| c.abs_diff(0x58) <= 3)).count();
+        let dark = row.as_chunks::<3>().0.iter().filter(|p| p.iter().all(|c| c.abs_diff(0x58) <= 3)).count();
         ensure!(dark * 2 > width, "PrintWindow row {y}: {dark}/{width} pill pixels");
     }
     unsafe {

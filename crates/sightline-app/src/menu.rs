@@ -21,6 +21,26 @@ const HELP: &[&str] = &[
     "Moonshine Tiny (Offline Speech-to-Text):\nSize: About 28 MB on disk; runs 100% on your PC with no API key.\nMemory: Automatically unloads from RAM when you switch Transcription to a cloud API.",
     "Kokoro (Offline Neural Voices):\nSize: About 110 MB on disk; natural voices running 100% on your PC.\nMemory: Automatically unloads from RAM when you switch Voice to Built-in or a cloud voice.",
 ];
+const MAIN_HELP: [&str; 17] = [
+    "Provider:\nService: Choose who answers your questions and runs tasks.",
+    "Model:\nAvailable models: Choose a model from your provider or enter its full name.\nThinking effort: Choose how much time it can spend reasoning.",
+    "Transcription:\nService: Choose who turns your speech into text.\nThis PC: Keep recordings on this computer with Moonshine.",
+    "Transcription model:\nSpeech recognition: Choose a model from your transcription service.",
+    "Voice:\nBuilt-in: Use the Windows voice.\nCloud: Send answers to a voice service.\nLocal: Download Kokoro to speak on this PC.",
+    "Turn the mic off when quiet:\nMinutes: Choose how long the microphone waits for speech.\nNever: Keep listening until you stop it.",
+    "Subtitles when I ask something:\nOn: Show answers in the chat.\nOff: Keep the chat closed until you open it.",
+    "Screen reader support:\nOn: Read answers aloud for easier access.\nOff: Follow the speaker setting.",
+    "Advanced & API settings:\nOptions: Change how Sightline sees and controls apps, or manage your API keys.",
+    "Check for updates:\nVersion: Check for a newer Windows build before installing it.",
+    "Microphone:\nOn: Listen for your request.\nOff: Stop listening.",
+    "Speak the answers:\nOn: Read answers in your chosen voice.\nOff: Keep answers on screen.",
+    "Show / Hide the chat:\nChat: Open the conversation below the bar or hide it.",
+    "New chat:\nStart over: Begin a conversation without the previous messages.",
+    "Chat history:\nSaved chats: Reopen a conversation from this PC.",
+    "Move back to the top centre:\nPosition: Return the bar to the top centre of the screen.",
+    "Close Sightline:\nQuit: Stop Sightline and remove its tray icon.\nHide: Use × on the bar to keep Sightline running.",
+];
+const KEY_HELP: &str = "API keys:\nSaved: A key is available for this provider.\nSet key: Enter a key to save it in your encrypted vault.";
 const SYSTEM_KEYS: &str = "Use PC system keys:\nOn: Use keys from your Windows account when the vault has no key.\nOff: Only use the encrypted vault.";
 pub const SPEECH: &[&str] = &[
     "pc:moonshine-tiny",
@@ -74,6 +94,12 @@ const ADV: &[(&str, &str, &str)] = &[
     ("Show session stats", "SHOW_STATS", "1|0"),
     ("Open data folder", "FOLDER", ""),
 ];
+
+pub fn card_height(rows: usize, main: bool, stats: bool) -> f32 {
+    let top = if main { 6. } else { 34. };
+    let bottom = if stats { 40. } else { 6. };
+    top + rows as f32 * 32. + 4. + bottom
+}
 
 fn on(b: bool) -> &'static str {
     if b { "On" } else { "Off" }
@@ -277,19 +303,20 @@ impl App {
             _ => vec![],
         };
         let mut rows = rows;
+        if page == "Settings" {
+            for (item, tip) in rows.iter_mut().zip(MAIN_HELP) {
+                item.info = tip.into();
+            }
+        }
         if page == "Advanced & API settings" {
-            rows.push(row("API keys", "›", ""));
+            rows.push(row("API keys", "›", KEY_HELP));
         }
         self.rows = rows;
         self.card
             .set_rows(std::rc::Rc::new(slint::VecModel::from(self.rows.clone())).into());
         self.card
             .set_stats(self.settings.get("SIGHTLINE_SHOW_STATS") != Some("0"));
-        self.card.set_tall(if page == "Chat" {
-            410.
-        } else {
-            (88. + self.rows.len() as f32 * 32.).clamp(212., 560.)
-        });
+
         self.show_card();
     }
 
@@ -452,7 +479,7 @@ impl App {
 }
 #[test]
 fn structured_help() {
-    for s in HELP.iter().chain([&SYSTEM_KEYS]) {
+    for s in HELP.iter().chain(&MAIN_HELP).chain([&SYSTEM_KEYS, &KEY_HELP]) {
         let mut lines = s.lines();
         assert!(lines.next().unwrap().ends_with(':'));
         assert!(lines.all(|line| line.contains(": ")), "{s}");

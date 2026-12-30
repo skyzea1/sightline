@@ -1,11 +1,11 @@
 use super::*;
 use slint::Color;
 use windows::Win32::{
-    Foundation::{HWND, POINT},
+    Foundation::POINT,
     UI::{
         Input::KeyboardAndMouse::GetAsyncKeyState,
         WindowsAndMessaging::{
-            GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, WindowFromPoint,
+            GA_ROOT, GetAncestor, GetCursorPos, WindowFromPoint,
         },
     },
 };
@@ -16,6 +16,7 @@ pub struct Hover {
     pending: Option<(Instant, Option<i32>)>,
     down: bool,
     esc: bool,
+    over_panel: bool,
 }
 fn metric(label: &str, value: &str, rgb: u32) -> Metric {
     Metric {
@@ -44,13 +45,20 @@ impl App {
     }
     pub fn dismiss(&mut self) {
         self.hover.open = None;
+        self.hover.over_panel = false;
         self.hover.pin = false;
         self.hover.pending = None;
         self.card.set_selected(-1);
         let _ = self.pop.hide();
     }
+    pub fn popup_visible(&self) -> bool {
+        self.hover.open.is_some()
+    }
     pub fn hover(&mut self, id: i32, inside: bool) {
         if self.hover.pin {
+            return;
+        }
+        if !inside && id >= 0 && self.hover.open.is_some_and(|open| open != id) {
             return;
         }
         if inside && id == -1 {
@@ -76,6 +84,37 @@ impl App {
         }
     }
     pub fn check_popup(&mut self) {
+        if !self.visible || !self.opened {
+            return;
+        }
+        // Track the popup HWND, including its children. A TouchArea over
+        // Flickable would intercept pointer input intended for scrolling.
+        unsafe {
+            let down = GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0;
+            let esc = GetAsyncKeyState(27) < 0;
+            if esc && !self.hover.esc && self.popup_visible() {
+                self.dismiss();
+            }
+            if self.popup_visible() || (down && !self.hover.down) {
+                let mut pt = POINT::default();
+                if GetCursorPos(&mut pt).is_ok() {
+                    let under = GetAncestor(WindowFromPoint(pt), GA_ROOT).0 as isize;
+                    let over = self.popup_visible() && under == handle(self.pop.window());
+                    if over != self.hover.over_panel {
+                        self.hover.over_panel = over;
+                        self.hover(-1, over);
+                    }
+                    if down && !self.hover.down && !over && under != handle(self.card.window()) {
+                        self.dismiss();
+                        if self.page != "Chat" && under != handle(self.bar.window()) {
+                            self.hide_card();
+                        }
+                    }
+                }
+            }
+            self.hover.down = down;
+            self.hover.esc = esc;
+        }
         if let Some((time, action)) = self.hover.pending
             && Instant::now() >= time
         {
@@ -84,33 +123,6 @@ impl App {
             } else {
                 self.dismiss();
             }
-        }
-        if !self.visible {
-            return;
-        }
-        unsafe {
-            let down = GetAsyncKeyState(1) < 0;
-            let esc = GetAsyncKeyState(27) < 0;
-            let foreground = GetForegroundWindow();
-            if esc && !self.hover.esc {
-                if self.hover.open.is_some() {
-                    self.dismiss();
-                } else if foreground == HWND(handle(self.bar.window()) as _) {
-                    let _ = self.action("escape");
-                }
-            }
-            if down && !self.hover.down && self.hover.open.is_some() {
-                let mut pt = POINT::default();
-                let _ = GetCursorPos(&mut pt);
-                let h = GetAncestor(WindowFromPoint(pt), GA_ROOT);
-                if ![handle(self.card.window()), handle(self.pop.window())]
-                    .contains(&(h.0 as isize))
-                {
-                    self.dismiss();
-                }
-            }
-            self.hover.down = down;
-            self.hover.esc = esc;
         }
     }
     pub fn show_popup(&mut self, id: i32) {

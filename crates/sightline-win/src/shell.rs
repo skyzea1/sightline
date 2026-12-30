@@ -205,6 +205,38 @@ fn pump(tx: mpsc::Sender<Event>, ready: &mpsc::Sender<Result<isize>>) -> Result<
     Ok(())
 }
 
+fn popup_flags(style: u32) -> u32 {
+    let frame = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+        | WS_SYSMENU | WS_BORDER | WS_DLGFRAME;
+    (style & !frame.0) | WS_POPUP.0
+}
+
+fn tool_flags(ex: u32, no_activate: bool) -> u32 {
+    let flags = (ex | WS_EX_TOOLWINDOW.0)
+        & !(WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0;
+    if no_activate { flags | WS_EX_NOACTIVATE.0 } else { flags }
+}
+
+// Prevent even one decorated paint between the backend's style changes and
+// the next timer tick. Windows supplies a writable STYLESTRUCT for this message.
+unsafe extern "system" fn keep_popup(
+    hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, quiet: usize,
+) -> LRESULT {
+    unsafe {
+        if msg == WM_STYLECHANGING && lp.0 != 0 {
+            let change = &mut *(lp.0 as *mut STYLESTRUCT);
+            if wp.0 as i32 == GWL_STYLE.0 {
+                change.styleNew = popup_flags(change.styleNew);
+            } else if wp.0 as i32 == GWL_EXSTYLE.0 {
+                change.styleNew = tool_flags(change.styleNew, quiet != 0);
+            }
+        } else if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(hwnd, Some(keep_popup), id);
+        }
+        DefSubclassProc(hwnd, msg, wp, lp)
+    }
+}
+
 /// winit may restore its cached window flags on show, resize or a DPI change.
 /// Read both sets every time, but only invalidate the frame on a change.
 pub fn frameless_window_style(id: isize, no_activate: bool) -> Result<bool> {
@@ -212,17 +244,12 @@ pub fn frameless_window_style(id: isize, no_activate: bool) -> Result<bool> {
     unsafe {
         let old = GetWindowLongW(h, GWL_STYLE) as u32;
         let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
-        let frame = WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
-            | WS_SYSMENU | WS_BORDER | WS_DLGFRAME;
-        let style = (old & !frame.0) | WS_POPUP.0;
-        let mut extended = (ex | WS_EX_TOOLWINDOW.0)
-            & !(WS_EX_APPWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE).0;
-        if no_activate {
-            extended |= WS_EX_NOACTIVATE.0;
-        }
+        let style = popup_flags(old);
+        let extended = tool_flags(ex, no_activate);
         if old == style && ex == extended && ex & WS_EX_TOPMOST.0 != 0 {
             return Ok(false);
         }
+        SetWindowSubclass(h, Some(keep_popup), 1, usize::from(no_activate)).ok()?;
         if old != style {
             SetWindowLongW(h, GWL_STYLE, style as i32);
         }

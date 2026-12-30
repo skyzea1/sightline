@@ -142,6 +142,7 @@ impl App {
         });
         self.card
             .set_heading(format!("Edit {key} · Enter to save").into());
+        self.align();
         self.bar.invoke_edit();
     }
     fn reset(&mut self) {
@@ -160,6 +161,7 @@ impl App {
     fn home(&mut self) {
         let p = top_center(self.bar.window());
         self.place(p.x, p.y);
+        self.win["place"] = Value::Null;
     }
     fn place(&mut self, x: i32, y: i32) {
         self.bar.window().set_position(PhysicalPosition::new(x, y));
@@ -175,15 +177,22 @@ impl App {
         let scale = bar.scale_factor();
         let area = screen(pos.x, pos.y);
         let w = (self.card.get_wide() * scale) as i32;
-        let h = (self.card.get_tall() * scale) as i32;
+        let gap = (8. * scale).round() as i32;
+        let y = pos.y + bar.size().height as i32 + gap;
+        let available = (area.3 - y).max(pos.y - gap - area.1).max(1);
+        let desired = if self.page == "Chat" { 410. } else {
+            menu::card_height(self.rows.len(), self.card.get_heading() == "Settings", self.card.get_stats())
+        };
+        let h = (desired * scale).round() as i32;
+        let h = h.min(available);
+        self.card.set_tall(h as f32 / scale);
         let x = (pos.x + (bar.size().width as i32 - w) / 2)
             .max(area.0)
             .min((area.2 - w).max(area.0));
-        let y = pos.y + bar.size().height as i32 + (8. * scale) as i32;
         self.card.window().set_position(PhysicalPosition::new(
             x,
             if y + h > area.3 {
-                (pos.y - h - 8).max(area.1)
+                (pos.y - h - gap).max(area.1)
             } else {
                 y
             },
@@ -201,6 +210,10 @@ impl App {
         self.dismiss();
         let _ = self.card.hide();
         self.opened = false;
+        if self.editing.take().is_some() {
+            self.bar.set_prompt("".into());
+            self.bar.set_secret(false);
+        }
     }
     fn busy(&self, status: &str) {
         self.bar.set_status(status.into());
@@ -272,9 +285,10 @@ impl App {
             }
             "allow" | "deny" => self.respond(event == "allow")?,
             "dismiss" => self.dismiss(),
+            "escape" if self.popup_visible() => self.dismiss(),
             "reveal" => self.menu("Chat"),
             "settings" if self.pending.is_some() => self.menu("Chat"),
-            "settings" if self.opened && self.page == "Settings" => self.hide_card(),
+            "settings" if self.opened && self.page != "Chat" => self.hide_card(),
             "settings" => self.menu("Settings"),
             "chat" => {
                 if self.opened && self.page == "Chat" {
@@ -459,7 +473,16 @@ impl App {
                 }
             }
         }
+        // Motion coordinates are relative to the last presented window. Only
+        // apply the latest delta from each batch, never sum stale offsets.
+        let mut motion = None;
         for e in rx.try_iter() {
+            match e {
+                Input::Move(..) | Input::Resize(_) => motion = Some(e),
+                _ => self.input(e)?,
+            }
+        }
+        if let Some(e) = motion {
             self.input(e)?;
         }
         while let Ok(u) = self.bridge.updates.try_recv() {
@@ -552,7 +575,6 @@ fn finish_startup(
     listen!(tx, card, on_resize_by, |x| Input::Resize(x));
     listen!(tx, card, on_hover, |i, h| Input::Hover(i, h));
     listen!(tx, card, on_toggle, |i| Input::Toggle(i));
-    listen!(tx, pop, on_hover, |h| Input::Hover(-1, h));
     hide_on_close(card.window(), tx);
     hide_on_close(pop.window(), tx);
     let app = App {
