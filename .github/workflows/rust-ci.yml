@@ -32,11 +32,8 @@ jobs:
           restore-keys: rust-windows-x64-nodebug-
       - name: Review formatting and lockfile changes
         run: |
-          cargo tree --workspace --depth 0
-          if ($LASTEXITCODE) { throw 'Failed to resolve the Windows workspace' }
-          git diff -- Cargo.lock
           cargo fmt --all
-          python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines(); [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith('.rs')]"
+          python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines(); [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith(('.rs','.lock'))]"
       - run: cargo test --workspace
         timeout-minutes: 25
       - if: ${{ !cancelled() }}

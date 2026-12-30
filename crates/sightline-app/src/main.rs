@@ -606,6 +606,11 @@ fn launch(root: PathBuf, started: Instant) -> Result<()> {
     };
     // Only the saved position and speaker state affect the first frame.
     let saved = root.try_exists()?.then(|| profile(&root)).transpose()?;
+    // The post-paint hook uses winit's RedrawRequested event.
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .select()?;
+    let backend = started.elapsed();
     let bar = Bar::new()?;
     let created = started.elapsed();
     let (tx, rx) = mpsc::channel();
@@ -658,6 +663,7 @@ fn launch(root: PathBuf, started: Instant) -> Result<()> {
                     let app = finish_startup(bar.clone_strong(), root.clone(), settings, win, &tx)?;
                     if std::env::var_os("SIGHTLINE_STARTUP_TRACE").is_some() {
                         let timing = json!({
+                            "backend_ms": backend.as_millis(),
                             "bar_created_ms": created.as_millis(),
                             "bar_shown_ms": shown.as_millis(),
                             "first_frame_ms": painted.as_millis(),

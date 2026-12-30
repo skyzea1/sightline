@@ -18,6 +18,31 @@ function Test-SightlineBinary([string]$Exe) {
     if (!(Select-String -Quiet -SimpleMatch -Pattern "Sightline $Tag Windows x64" -Path $out)) { throw "Wrong version" }
 }
 
+function Wait-SightlineBar([Diagnostics.Process]$App, [bool]$Visible) {
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $App.Refresh()
+        if ($App.HasExited) { throw 'Primary instance exited while toggling the tray' }
+        if (($App.MainWindowHandle -ne 0) -eq $Visible) { return }
+        [Threading.Thread]::Sleep(25)
+    } while ($wait.ElapsedMilliseconds -lt 5000)
+    throw "Timed out waiting for bar visibility to become $Visible"
+}
+
+function Test-SightlineRestore([Diagnostics.Process]$Primary, [string]$Exe) {
+    if (!$Primary.CloseMainWindow()) { throw 'Could not request hide to tray' }
+    Wait-SightlineBar $Primary $false
+    $second = [Diagnostics.Process]::Start($Exe)
+    try {
+        if (!$second.WaitForExit(5000)) { $second.Kill(); throw 'Second instance stayed open' }
+        if ($second.ExitCode) { throw "Second launch failed ($($second.ExitCode))" }
+    } finally {
+        $second.Dispose()
+    }
+    Wait-SightlineBar $Primary $true
+    Write-Host 'Hide to tray and second-launch restore OK'
+}
+
 function Get-SightlinePerformance([string]$Exe) {
     $env:SIGHTLINE_STARTUP_TRACE = '1'
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -43,12 +68,15 @@ function Get-SightlinePerformance([string]$Exe) {
         if (!(Test-Path $trace)) { throw "Deferred initialization never completed" }
         Write-Host "Process.Start returned after $([math]::Round($launch, 2)) ms"
         Write-Host "Elapsed since Rust main (ms): $(Get-Content -Raw $trace)"
-        return [ordered]@{
+        Write-Host "Peak working set through startup: $($p.PeakWorkingSet64) bytes"
+        $sample = [ordered]@{
             exe_bytes = (Get-Item $Exe).Length
             first_visible_window_ms = [math]::Round($startup, 2)
             idle_working_set_bytes = $p.WorkingSet64
             idle_private_bytes = $p.PrivateMemorySize64
         }
+        Test-SightlineRestore $p $Exe
+        return $sample
     } finally {
         if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
         $p.Dispose()
@@ -71,6 +99,7 @@ if (!$app -or !$app.MainWindowHandle) { throw 'Silent setup did not relaunch the
 $app.Kill()
 $app.WaitForExit()
 Test-SightlineBinary $installed
-if ($metrics.exe_bytes -ge 20000000 -or $metrics.idle_working_set_bytes -ge 40000000 -or $metrics.first_visible_window_ms -ge 500) {
+if ($metrics.exe_bytes -ge 20000000 -or $metrics.idle_working_set_bytes -ge 40000000 -or
+    $metrics.idle_private_bytes -ge 40000000 -or $metrics.first_visible_window_ms -ge 500) {
     throw 'Release target missed. Inspect measurements.json in the step output.'
 }
