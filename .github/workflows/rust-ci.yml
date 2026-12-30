@@ -48,6 +48,14 @@ jobs:
           $proc = Start-Process .\target\debug\sightline.exe -ArgumentList "--self-test", $out -Wait -PassThru
           if ($proc.ExitCode -or !(Test-Path $out)) { throw "Self-test failed" }
           Get-Content $out
+      - name: Inspect isolated Slint surfaces
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "surfaces"
+          $p = Start-Process .\target\debug\sightline.exe -ArgumentList "--ui-test", $dir -PassThru
+          if (!$p.WaitForExit(20000)) { $p.Kill(); throw "UI startup timed out" }
+          if (Test-Path "$dir\error.log") { throw (Get-Content "$dir\error.log") }
+          if ($p.ExitCode) { throw "UI test failed" }
+          python scripts/check_slint.py $dir
       - uses: actions/cache/save@v5
         if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' }}
         with:

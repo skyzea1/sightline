@@ -1,283 +1,587 @@
-#![windows_subsystem="windows"]
+#![windows_subsystem = "windows"]
 mod menu;
+mod ui_test;
 mod telemetry;
 mod worker;
-use std::{path::{PathBuf,Path},time::{Duration,Instant},sync::{mpsc,Arc,atomic::Ordering}};
-use anyhow::{Context,Result,ensure};
+use anyhow::{Context, Result, ensure};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use serde_json::{Value, json};
+use sightline_agent::history::{Chat, Stats};
 use sightline_app::*;
-use sightline_win::shell::{Shell,Event,chat_style};
+use sightline_secrets::{Settings, atomic_write};
 use sightline_types::Rect;
-use sightline_agent::history::{Chat,Stats};
-use sightline_secrets::{Settings,atomic_write};
-use serde_json::{json,Value};
-use slint::{ComponentHandle,PhysicalPosition,Window};
-use raw_window_handle::{HasWindowHandle,RawWindowHandle};
-use windows::Win32::{Foundation::{HWND,POINT},Graphics::Gdi::*};
-use worker::{Work,Update,Bridge};
+use sightline_win::shell::{Event, Shell, chat_style};
+use slint::{ComponentHandle, PhysicalPosition, Window};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering, mpsc},
+    time::{Duration, Instant},
+};
+use windows::Win32::{
+    Foundation::{HWND, POINT},
+    Graphics::Gdi::*,
+};
+use worker::{Bridge, Update, Work};
 
-fn profile(root:&Path)->Result<Value>{
-    let path=root.join("window.json");
-    if !path.try_exists()?{return Ok(json!({}))}
-    let v:Value=serde_json::from_slice(&std::fs::read(path)?)?;
-    ensure!(v.is_object(),"invalid window.json");Ok(v)
+fn profile(root: &Path) -> Result<Value> {
+    let path = root.join("window.json");
+    if !path.try_exists()? {
+        return Ok(json!({}));
+    }
+    let v: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    ensure!(v.is_object(), "invalid window.json");
+    Ok(v)
 }
-fn handle(window:&Window)->isize{
-    let wrapper=window.window_handle();
-    if let Ok(raw)=wrapper.window_handle()&&let RawWindowHandle::Win32(h)=raw.as_raw(){return h.hwnd.get()}
+fn handle(window: &Window) -> isize {
+    let wrapper = window.window_handle();
+    if let Ok(raw) = wrapper.window_handle()
+        && let RawWindowHandle::Win32(h) = raw.as_raw()
+    {
+        return h.hwnd.get();
+    }
     0
 }
-fn screen(x:i32,y:i32)->Rect{
-    unsafe{
-        let monitor=MonitorFromPoint(POINT{x,y},MONITOR_DEFAULTTONEAREST);
-        let mut info=MONITORINFO{cbSize:size_of::<MONITORINFO>()as u32,..Default::default()};
-        let _=GetMonitorInfoW(monitor,&mut info);
-        let r=info.rcWork;Rect(r.left,r.top,r.right,r.bottom)
+fn screen(x: i32, y: i32) -> Rect {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(monitor, &mut info);
+        let r = info.rcWork;
+        Rect(r.left, r.top, r.right, r.bottom)
     }
 }
-fn style(window:&Window,r:f32,quiet:bool){
-    let h=handle(window);
-    if h==0{return}
-    if quiet{let _=chat_style(h);}
-    let s=window.size();
-    let diameter=(2.*r*window.scale_factor())as i32;
-    unsafe{
-        let region=CreateRoundRectRgn(0,0,s.width as i32+1,s.height as i32+1,diameter,diameter);
-        if SetWindowRgn(HWND(h as _),Some(region),true)==0{let _=DeleteObject(region.into());}
+fn style(window: &Window, r: f32, quiet: bool) {
+    let h = handle(window);
+    if h == 0 {
+        return;
     }
-}
-enum Pending{Step(mpsc::Sender<bool>),Install(sightline_updater::Update),Delete,Reset}
-enum Input{Action(String),Submit(String),Choose(usize),Hover(i32,bool),Toggle(i32),Move(f32,f32),Resize(f32)}
-struct App{
-    bar:Bar,card:Card,pop:Popover,root:PathBuf,settings:Settings,win:Value,bridge:Bridge,
-    hover:telemetry::Hover,page:String,rows:Vec<Row>,chat:Chat,history:Vec<Chat>,
-    models:Vec<sightline_net::Model>,pending:Option<Pending>,editing:Option<String>,
-    visible:bool,opened:bool,geometry:(u32,u32),save_at:Option<Instant>,
-}
-impl App{
-    fn send(&self,w:Work){let _=self.bridge.send.send(w);}
-    fn persist(&self)->Result<()>{atomic_write(&self.root.join("window.json"),&serde_json::to_vec_pretty(&self.win)?)}
-    fn changed(&self)->Result<()>{
-        self.persist()?;self.send(Work::Reset(self.chat.clone()));Ok(())
+    if quiet {
+        let _ = chat_style(h);
     }
-    fn set(&mut self,k:&str,v:&str)->Result<()>{
-        self.settings.save(k,Some(v))?;self.changed()
-    }
-    fn edit(&mut self,key:&str){
-        self.bar.set_secret(sightline_secrets::is_secret_key(key));
-        self.editing=Some(key.into());
-        self.bar.set_prompt(match key{
-            "instructions"=>std::fs::read_to_string(self.root.join("custom_prompt.txt")).unwrap_or_default().into(),
-            _ if self.bar.get_secret()=>"".into(),
-            _=>self.settings.get(key).unwrap_or_default().into()
-        });
-        self.card.set_heading(format!("Edit {key} · Enter to save").into());
-        self.bar.invoke_edit();
-    }
-    fn reset(&mut self){
-        self.card.set_transcript(self.chat.said.iter().map(|(role,text)|format!("{role}   {text}")).collect::<Vec<_>>().join("\n\n").into());
-        self.stats();self.send(Work::Reset(self.chat.clone()));
-    }
-    fn home(&mut self){
-        let work=screen(0,0);
-        let x=work.0+(work.width()-self.bar.window().size().width as i32)/2;
-        self.place(x,work.1+12);
-    }
-    fn place(&mut self,x:i32,y:i32){
-        self.bar.window().set_position(PhysicalPosition::new(x,y));
-        self.win["place"]=json!([x,y]);
-        self.save_at=Some(Instant::now()+Duration::from_millis(400));
-        if self.opened{self.align();}
-    }
-    fn align(&self){
-        let bar=self.bar.window();
-        let pos=bar.position();let scale=bar.scale_factor();
-        let area=screen(pos.x,pos.y);
-        let w=(self.card.get_wide()*scale)as i32;
-        let h=(self.card.get_tall()*scale)as i32;
-        let x=(pos.x+(bar.size().width as i32-w)/2).max(area.0).min((area.2-w).max(area.0));
-        let y=pos.y+bar.size().height as i32+(8.*scale)as i32;
-        self.card.window().set_position(PhysicalPosition::new(x,if y+h>area.3{(pos.y-h-8).max(area.1)}else{y}));
-    }
-    fn show_card(&mut self){
-        self.opened=true;
-        if self.visible{
-            self.align();let _=self.card.show();style(self.card.window(),14.,true);
+    let s = window.size();
+    let diameter = (2. * r * window.scale_factor()) as i32;
+    unsafe {
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            s.width as i32 + 1,
+            s.height as i32 + 1,
+            diameter,
+            diameter,
+        );
+        if SetWindowRgn(HWND(h as _), Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
         }
     }
-    fn hide_card(&mut self){self.dismiss();let _=self.card.hide();self.opened=false;}
-    fn busy(&self,status:&str){
-        self.bar.set_status(status.into());self.bar.set_busy(!status.is_empty());
-        if status.is_empty(){self.bar.set_mic(false);}
+}
+enum Pending {
+    Step(mpsc::Sender<bool>),
+    Install(sightline_updater::Update),
+    Delete,
+    Reset,
+}
+enum Input {
+    Action(String),
+    Submit(String),
+    Choose(usize),
+    Hover(i32, bool),
+    Toggle(i32),
+    Move(f32, f32),
+    Resize(f32),
+}
+struct App {
+    bar: Bar,
+    card: Card,
+    pop: Popover,
+    root: PathBuf,
+    settings: Settings,
+    win: Value,
+    bridge: Bridge,
+    hover: telemetry::Hover,
+    page: String,
+    rows: Vec<Row>,
+    chat: Chat,
+    history: Vec<Chat>,
+    models: Vec<sightline_net::Model>,
+    pending: Option<Pending>,
+    editing: Option<String>,
+    visible: bool,
+    opened: bool,
+    geometry: (u32, u32),
+    save_at: Option<Instant>,
+}
+impl App {
+    fn send(&self, w: Work) {
+        let _ = self.bridge.send.send(w);
     }
-    fn line(&mut self,role:&str,text:&str){
-        let label=match role{"step"=>"+","bad"=>"×","you"=>"You",_=>"Sightline"};
-        let prev=self.card.get_transcript();
-        let log=format!("{}{}{label}   {text}",prev,if prev.is_empty(){""}else{"\n\n"});
+    fn persist(&self) -> Result<()> {
+        atomic_write(
+            &self.root.join("window.json"),
+            &serde_json::to_vec_pretty(&self.win)?,
+        )
+    }
+    fn changed(&self) -> Result<()> {
+        self.persist()?;
+        self.send(Work::Reset(self.chat.clone()));
+        Ok(())
+    }
+    fn set(&mut self, k: &str, v: &str) -> Result<()> {
+        self.settings.save(k, Some(v))?;
+        self.changed()
+    }
+    fn edit(&mut self, key: &str) {
+        self.bar.set_secret(sightline_secrets::is_secret_key(key));
+        self.editing = Some(key.into());
+        self.bar.set_prompt(match key {
+            "instructions" => std::fs::read_to_string(self.root.join("custom_prompt.txt"))
+                .unwrap_or_default()
+                .into(),
+            _ if self.bar.get_secret() => "".into(),
+            _ => self.settings.get(key).unwrap_or_default().into(),
+        });
+        self.card
+            .set_heading(format!("Edit {key} · Enter to save").into());
+        self.bar.invoke_edit();
+    }
+    fn reset(&mut self) {
+        self.card.set_transcript(
+            self.chat
+                .said
+                .iter()
+                .map(|(role, text)| format!("{role}   {text}"))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+                .into(),
+        );
+        self.stats();
+        self.send(Work::Reset(self.chat.clone()));
+    }
+    fn home(&mut self) {
+        let work = screen(0, 0);
+        let x = work.0 + (work.width() - self.bar.window().size().width as i32) / 2;
+        self.place(x, work.1 + 12);
+    }
+    fn place(&mut self, x: i32, y: i32) {
+        self.bar.window().set_position(PhysicalPosition::new(x, y));
+        self.win["place"] = json!([x, y]);
+        self.save_at = Some(Instant::now() + Duration::from_millis(400));
+        if self.opened {
+            self.align();
+        }
+    }
+    fn align(&self) {
+        let bar = self.bar.window();
+        let pos = bar.position();
+        let scale = bar.scale_factor();
+        let area = screen(pos.x, pos.y);
+        let w = (self.card.get_wide() * scale) as i32;
+        let h = (self.card.get_tall() * scale) as i32;
+        let x = (pos.x + (bar.size().width as i32 - w) / 2)
+            .max(area.0)
+            .min((area.2 - w).max(area.0));
+        let y = pos.y + bar.size().height as i32 + (8. * scale) as i32;
+        self.card.window().set_position(PhysicalPosition::new(
+            x,
+            if y + h > area.3 {
+                (pos.y - h - 8).max(area.1)
+            } else {
+                y
+            },
+        ));
+    }
+    fn show_card(&mut self) {
+        self.opened = true;
+        if self.visible {
+            self.align();
+            let _ = self.card.show();
+            style(self.card.window(), 14., true);
+        }
+    }
+    fn hide_card(&mut self) {
+        self.dismiss();
+        let _ = self.card.hide();
+        self.opened = false;
+    }
+    fn busy(&self, status: &str) {
+        self.bar.set_status(status.into());
+        self.bar.set_busy(!status.is_empty());
+        if status.is_empty() {
+            self.bar.set_mic(false);
+        }
+    }
+    fn line(&mut self, role: &str, text: &str) {
+        let label = match role {
+            "step" => "+",
+            "bad" => "×",
+            "you" => "You",
+            _ => "Sightline",
+        };
+        let prev = self.card.get_transcript();
+        let log = format!(
+            "{}{}{label}   {text}",
+            prev,
+            if prev.is_empty() { "" } else { "\n\n" }
+        );
         self.card.invoke_append(log.into());
     }
-    fn ask(&mut self,text:&str,p:Pending){
-        self.pending=Some(p);
+    fn ask(&mut self, text: &str, p: Pending) {
+        self.pending = Some(p);
         self.card.set_confirmation(text.into());
         self.menu("Chat");
     }
-    fn respond(&mut self,allow:bool)->Result<()>{
+    fn respond(&mut self, allow: bool) -> Result<()> {
         self.card.set_confirmation("".into());
-        match self.pending.take(){
-            Some(Pending::Step(tx))=>{let _=tx.send(allow);}
-            Some(Pending::Install(u)) if allow=>{self.card.set_progress(0.);self.send(Work::Install(u));}
-            Some(Pending::Delete) if allow=>self.send(Work::Delete),
-            Some(Pending::Reset) if allow=>atomic_write(&self.root.join("custom_prompt.txt"),b"")?,
-            _=>{}
-        }
-        Ok(())
-    }
-    fn action(&mut self,event:&str)->Result<()>{
-        match event{
-            "exit"=>{self.persist()?;self.bridge.stop.store(true,Ordering::Release);slint::quit_event_loop()?;}
-            "toggle" if self.visible=>self.action("hide")?,
-            "show"|"toggle"=>{self.visible=true;self.bar.show()?;style(self.bar.window(),18.,false);if self.opened{self.show_card();}}
-            "hide"=>{self.dismiss();self.visible=false;self.card.hide()?;self.bar.hide()?;}
-            "allow"|"deny"=>self.respond(event=="allow")?,
-            "dismiss"=>self.dismiss(),
-            "reveal"=>self.menu("Chat"),
-            "settings" if self.pending.is_some()=>self.menu("Chat"),
-            "settings" if self.opened&&self.page=="Settings"=>self.hide_card(),
-            "settings"=>self.menu("Settings"),
-            "chat"=>if self.opened&&self.page=="Chat"{self.hide_card()}else{self.menu("Chat")},
-            "back"|"escape" if self.editing.is_some()=>{self.editing=None;self.bar.set_prompt("".into());self.bar.set_secret(false);self.menu("Settings");}
-            "escape"|"stop" if self.bar.get_busy()=>{self.bridge.stop.store(true,Ordering::Release);self.respond(false)?;self.busy("");}
-            "back"|"escape"=>if matches!(self.page.as_str(),"Chat"|"Settings"){self.hide_card()}else{self.menu("Settings")},
-            "new" if !self.bar.get_busy()=>{self.chat=Chat::default();self.reset();self.menu("Chat");}
-            "speaker"=>{let value=!self.bar.get_speaker();self.bar.set_speaker(value);self.win["speaker"]=json!(value);self.persist()?;if self.page=="Settings"{self.menu("Settings");}}
-            "mic" if self.bar.get_mic()=>self.action("stop")?,
-            "mic" if !self.bar.get_busy()=>{
-                self.bridge.stop.store(false,Ordering::Release);self.bar.set_mic(true);
-                self.busy("Starting mic");self.send(Work::Listen);
+        match self.pending.take() {
+            Some(Pending::Step(tx)) => {
+                let _ = tx.send(allow);
             }
-            _=>{}
+            Some(Pending::Install(u)) if allow => {
+                self.card.set_progress(0.);
+                self.send(Work::Install(u));
+            }
+            Some(Pending::Delete) if allow => self.send(Work::Delete),
+            Some(Pending::Reset) if allow => {
+                atomic_write(&self.root.join("custom_prompt.txt"), b"")?
+            }
+            _ => {}
         }
         Ok(())
     }
-    fn submit(&mut self,text:String)->Result<()>{
-        self.bar.set_prompt("".into());self.bar.set_secret(false);
-        if let Some(k)=self.editing.take(){
-            match k.as_str(){
-                "instructions"=>{atomic_write(&self.root.join("custom_prompt.txt"),text.as_bytes())?;self.changed()?;}
-                "model"=>{let p=menu::choice(&self.win).split(':').next().unwrap_or_default();self.win["brain"]=json!({"model":format!("{p}:{}",text.trim())});self.changed()?;}
-                "SIGHTLINE_MEMORY"=>{ensure!((8000..=2000000).contains(&text.trim().parse::<u32>()?),"choose 8000 to 2000000 tokens");self.set(&k,&text)?;}
-                _=>self.set(&k,&text)?,
+    fn action(&mut self, event: &str) -> Result<()> {
+        match event {
+            "exit" => {
+                self.persist()?;
+                self.bridge.stop.store(true, Ordering::Release);
+                slint::quit_event_loop()?;
+            }
+            "toggle" if self.visible => self.action("hide")?,
+            "show" | "toggle" => {
+                self.visible = true;
+                self.bar.show()?;
+                style(self.bar.window(), 18., false);
+                if self.opened {
+                    self.show_card();
+                }
+            }
+            "hide" => {
+                self.dismiss();
+                self.visible = false;
+                self.card.hide()?;
+                self.bar.hide()?;
+            }
+            "allow" | "deny" => self.respond(event == "allow")?,
+            "dismiss" => self.dismiss(),
+            "reveal" => self.menu("Chat"),
+            "settings" if self.pending.is_some() => self.menu("Chat"),
+            "settings" if self.opened && self.page == "Settings" => self.hide_card(),
+            "settings" => self.menu("Settings"),
+            "chat" => {
+                if self.opened && self.page == "Chat" {
+                    self.hide_card()
+                } else {
+                    self.menu("Chat")
+                }
+            }
+            "back" | "escape" if self.editing.is_some() => {
+                self.editing = None;
+                self.bar.set_prompt("".into());
+                self.bar.set_secret(false);
+                self.menu("Settings");
+            }
+            "escape" | "stop" if self.bar.get_busy() => {
+                self.bridge.stop.store(true, Ordering::Release);
+                self.respond(false)?;
+                self.busy("");
+            }
+            "back" | "escape" => {
+                if matches!(self.page.as_str(), "Chat" | "Settings") {
+                    self.hide_card()
+                } else {
+                    self.menu("Settings")
+                }
+            }
+            "new" if !self.bar.get_busy() => {
+                self.chat = Chat::default();
+                self.reset();
+                self.menu("Chat");
+            }
+            "speaker" => {
+                let value = !self.bar.get_speaker();
+                self.bar.set_speaker(value);
+                self.win["speaker"] = json!(value);
+                self.persist()?;
+                if self.page == "Settings" {
+                    self.menu("Settings");
+                }
+            }
+            "mic" if self.bar.get_mic() => self.action("stop")?,
+            "mic" if !self.bar.get_busy() => {
+                self.bridge.stop.store(false, Ordering::Release);
+                self.bar.set_mic(true);
+                self.busy("Starting mic");
+                self.send(Work::Listen);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn submit(&mut self, text: String) -> Result<()> {
+        self.bar.set_prompt("".into());
+        self.bar.set_secret(false);
+        if let Some(k) = self.editing.take() {
+            match k.as_str() {
+                "instructions" => {
+                    atomic_write(&self.root.join("custom_prompt.txt"), text.as_bytes())?;
+                    self.changed()?;
+                }
+                "model" => {
+                    let p = menu::choice(&self.win)
+                        .split(':')
+                        .next()
+                        .unwrap_or_default();
+                    self.win["brain"] = json!({"model":format!("{p}:{}",text.trim())});
+                    self.changed()?;
+                }
+                "SIGHTLINE_MEMORY" => {
+                    ensure!(
+                        (8000..=2000000).contains(&text.trim().parse::<u32>()?),
+                        "choose 8000 to 2000000 tokens"
+                    );
+                    self.set(&k, &text)?;
+                }
+                _ => self.set(&k, &text)?,
             }
             self.menu("Settings");
-        }else if !text.trim().is_empty()&&!self.bar.get_busy(){
-            self.bridge.stop.store(false,Ordering::Release);
-            if self.page!="Chat"||!self.opened{self.menu("Chat");}
-            self.busy("Thinking · Shift+Esc");self.line("you",&self.settings.redact(&text));self.send(Work::Task(text));
+        } else if !text.trim().is_empty() && !self.bar.get_busy() {
+            self.bridge.stop.store(false, Ordering::Release);
+            if self.page != "Chat" || !self.opened {
+                self.menu("Chat");
+            }
+            self.busy("Thinking · Shift+Esc");
+            self.line("you", &self.settings.redact(&text));
+            self.send(Work::Task(text));
         }
         Ok(())
     }
-    fn update(&mut self,u:Update)->Result<()>{
-        match u{
-            Update::State(s)=>self.busy(&s),
-            Update::Line(role,s)=>{if !self.opened||self.page!="Chat"{self.menu("Chat");}self.line(&role,&s);}
-            Update::Stats(s)=>{self.chat.stats=s;self.stats();}
-            Update::Ask(s,tx)=>self.ask(&s,Pending::Step(tx)),
-            Update::Finished(c)=>{
-                self.busy("");self.chat=c;self.stats();
-                if self.bar.get_speaker()&&let Some(t)=self.chat.turns.last()&&t.status=="done"&&!t.answer.is_empty(){self.send(Work::Speak(t.answer.clone()));}
+    fn update(&mut self, u: Update) -> Result<()> {
+        match u {
+            Update::State(s) => self.busy(&s),
+            Update::Line(role, s) => {
+                if !self.opened || self.page != "Chat" {
+                    self.menu("Chat");
+                }
+                self.line(&role, &s);
             }
-            Update::Voice(s)=>{self.busy("");self.bar.set_prompt(s.into());self.bar.invoke_edit();}
-            Update::Error(s)=>{self.busy("");self.card.set_progress(-1.);self.menu("Chat");self.line("bad",&s);}
-            Update::NewVersion(u)=>self.ask(&format!("Download and install {}?",u.tag),Pending::Install(u)),
-            Update::Progress(n)=>self.card.set_progress(n),
-            Update::Models(m)=>{self.models=m;self.menu("Model");}
-            Update::Exit=>self.action("exit")?,
+            Update::Stats(s) => {
+                self.chat.stats = s;
+                self.stats();
+            }
+            Update::Ask(s, tx) => self.ask(&s, Pending::Step(tx)),
+            Update::Finished(c) => {
+                self.busy("");
+                self.chat = c;
+                self.stats();
+                if self.bar.get_speaker()
+                    && let Some(t) = self.chat.turns.last()
+                    && t.status == "done"
+                    && !t.answer.is_empty()
+                {
+                    self.send(Work::Speak(t.answer.clone()));
+                }
+            }
+            Update::Voice(s) => {
+                self.busy("");
+                self.bar.set_prompt(s.into());
+                self.bar.invoke_edit();
+            }
+            Update::Error(s) => {
+                self.busy("");
+                self.card.set_progress(-1.);
+                self.menu("Chat");
+                self.line("bad", &s);
+            }
+            Update::NewVersion(u) => self.ask(
+                &format!("Download and install {}?", u.tag),
+                Pending::Install(u),
+            ),
+            Update::Progress(n) => self.card.set_progress(n),
+            Update::Models(m) => {
+                self.models = m;
+                self.menu("Model");
+            }
+            Update::Exit => self.action("exit")?,
         }
         Ok(())
     }
-    fn input(&mut self,e:Input)->Result<()>{
-        match e{
-            Input::Action(s)=>self.action(&s)?,
-            Input::Submit(s)=>self.submit(s)?,
-            Input::Choose(i)=>self.choose(i)?,
-            Input::Toggle(i)=>self.toggle(i),Input::Hover(i,h)=>self.hover(i,h),
-            Input::Move(dx,dy)=>{let p=self.bar.window().position();let u=self.bar.window().scale_factor();self.place(p.x+(dx*u)as i32,p.y+(dy*u)as i32);}
-            Input::Resize(dx)=>{
-                let width=(self.card.get_wide()+2.*dx).clamp(330.,680.);
-                self.card.set_wide(width);self.win["card_wide"]=json!(width.round()as i32);
-                self.save_at=Some(Instant::now()+Duration::from_millis(400));self.align();
+    fn input(&mut self, e: Input) -> Result<()> {
+        match e {
+            Input::Action(s) => self.action(&s)?,
+            Input::Submit(s) => self.submit(s)?,
+            Input::Choose(i) => self.choose(i)?,
+            Input::Toggle(i) => self.toggle(i),
+            Input::Hover(i, h) => self.hover(i, h),
+            Input::Move(dx, dy) => {
+                let p = self.bar.window().position();
+                let u = self.bar.window().scale_factor();
+                self.place(p.x + (dx * u) as i32, p.y + (dy * u) as i32);
+            }
+            Input::Resize(dx) => {
+                let width = (self.card.get_wide() + 2. * dx).clamp(330., 680.);
+                self.card.set_wide(width);
+                self.win["card_wide"] = json!(width.round() as i32);
+                self.save_at = Some(Instant::now() + Duration::from_millis(400));
+                self.align();
             }
         }
         Ok(())
     }
-    fn tick(&mut self,shell:&Shell,rx:&mpsc::Receiver<Input>)->Result<()>{
-        for e in shell.events.try_iter(){
-            match e{
-                Event::Show=>self.action("show")?,Event::Toggle=>self.action("toggle")?,Event::Quit=>self.action("exit")?,
-                Event::Settings=>{self.action("show")?;self.menu("Settings");}
-                Event::NewChat=>{self.action("show")?;self.action("new")?;}
-                Event::Mic=>self.action("mic")?,Event::Stop=>self.action("stop")?,
-                Event::Prompt=>{self.action("show")?;self.bar.invoke_edit();}
+    fn tick(&mut self, shell: &Shell, rx: &mpsc::Receiver<Input>) -> Result<()> {
+        for e in shell.events.try_iter() {
+            match e {
+                Event::Show => self.action("show")?,
+                Event::Toggle => self.action("toggle")?,
+                Event::Quit => self.action("exit")?,
+                Event::Settings => {
+                    self.action("show")?;
+                    self.menu("Settings");
+                }
+                Event::NewChat => {
+                    self.action("show")?;
+                    self.action("new")?;
+                }
+                Event::Mic => self.action("mic")?,
+                Event::Stop => self.action("stop")?,
+                Event::Prompt => {
+                    self.action("show")?;
+                    self.bar.invoke_edit();
+                }
             }
         }
-        for e in rx.try_iter(){self.input(e)?;}
-        while let Ok(u)=self.bridge.updates.try_recv(){self.update(u)?;}
-        if self.save_at.is_some_and(|at|Instant::now()>=at){self.save_at=None;self.persist()?;}
+        for e in rx.try_iter() {
+            self.input(e)?;
+        }
+        while let Ok(u) = self.bridge.updates.try_recv() {
+            self.update(u)?;
+        }
+        if self.save_at.is_some_and(|at| Instant::now() >= at) {
+            self.save_at = None;
+            self.persist()?;
+        }
         self.check_popup();
-        let dims=(self.bar.window().size().height,self.card.window().size().width);
-        if self.geometry!=dims{self.geometry=dims;style(self.bar.window(),18.,false);if self.opened{self.align();style(self.card.window(),14.,true);}}
+        let dims = (
+            self.bar.window().size().height,
+            self.card.window().size().width,
+        );
+        if self.geometry != dims {
+            self.geometry = dims;
+            style(self.bar.window(), 18., false);
+            if self.opened {
+                self.align();
+                style(self.card.window(), 14., true);
+            }
+        }
         Ok(())
     }
 }
 
-fn launch(root:PathBuf)->Result<()>{
-    let Some(shell)=Shell::start()?else{return Ok(())};
-    let bar=Bar::new()?;
-    let card=Card::new()?;
-    let pop=Popover::new()?;
-    let settings=Settings::open(&root)?;
-    let mut win=profile(&root)?;
-    if win["brain"].is_null()&&let Some(spec)=settings.get("SIGHTLINE_MODEL"){win["brain"]=json!({"model":spec});}
+fn launch(root: PathBuf) -> Result<()> {
+    let Some(shell) = Shell::start()? else {
+        return Ok(());
+    };
+    let bar = Bar::new()?;
+    let card = Card::new()?;
+    let pop = Popover::new()?;
+    let settings = Settings::open(&root)?;
+    let mut win = profile(&root)?;
+    if win["brain"].is_null()
+        && let Some(spec) = settings.get("SIGHTLINE_MODEL")
+    {
+        win["brain"] = json!({"model":spec});
+    }
     bar.set_speaker(win["speaker"].as_bool().unwrap_or(true));
-    card.set_wide(win["card_wide"].as_f64().unwrap_or(390.).clamp(330.,680.)as f32);
-    let (tx,rx)=mpsc::channel();
+    card.set_wide(win["card_wide"].as_f64().unwrap_or(390.).clamp(330., 680.) as f32);
+    let (tx, rx) = mpsc::channel();
     macro_rules! listen{
         ($widget:ident,$method:ident,|$($arg:ident),*| $event:expr)=>{{
             let sender=tx.clone();$widget.$method(move|$($arg),*|{let _=sender.send($event);});
         }}
     }
-    listen!(bar,on_action,|s|Input::Action(s.into()));
-    listen!(card,on_action,|s|Input::Action(s.into()));
-    listen!(bar,on_submit,|s|Input::Submit(s.into()));
-    listen!(bar,on_move_by,|x,y|Input::Move(x,y));
-    listen!(card,on_choose,|i|Input::Choose(i as usize));
-    listen!(card,on_resize_by,|x|Input::Resize(x));
-    listen!(card,on_hover,|i,h|Input::Hover(i,h));
-    listen!(card,on_toggle,|i|Input::Toggle(i));
-    listen!(pop,on_hover,|h|Input::Hover(-1,h));
-    for win in [bar.window(),card.window(),pop.window()]{
-        let tx=tx.clone();
-        win.on_close_requested(move||{let _=tx.send(Input::Action("hide".into()));slint::CloseRequestResponse::KeepWindowShown});
+    listen!(bar, on_action, |s| Input::Action(s.into()));
+    listen!(card, on_action, |s| Input::Action(s.into()));
+    listen!(bar, on_submit, |s| Input::Submit(s.into()));
+    listen!(bar, on_move_by, |x, y| Input::Move(x, y));
+    listen!(card, on_choose, |i| Input::Choose(i as usize));
+    listen!(card, on_resize_by, |x| Input::Resize(x));
+    listen!(card, on_hover, |i, h| Input::Hover(i, h));
+    listen!(card, on_toggle, |i| Input::Toggle(i));
+    listen!(pop, on_hover, |h| Input::Hover(-1, h));
+    for win in [bar.window(), card.window(), pop.window()] {
+        let tx = tx.clone();
+        win.on_close_requested(move || {
+            let _ = tx.send(Input::Action("hide".into()));
+            slint::CloseRequestResponse::KeepWindowShown
+        });
     }
-    let mut app=App{bar,card,pop,bridge:worker::start(root.clone()),root,win,settings,hover:Default::default(),page:String::new(),rows:vec![],models:vec![],chat:Chat::default(),history:vec![],pending:None,editing:None,visible:true,opened:false,geometry:(0,0),save_at:None};
-    app.stats();app.bar.show()?;
-    if let(Some(x),Some(y))=(app.win["place"][0].as_i64(),app.win["place"][1].as_i64()){
-        app.place(x as i32,y as i32);
-    }else{app.home();}
-    style(app.bar.window(),18.,false);
-    let timer=slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated,Duration::from_millis(25),move||{
-        if let Err(e)=app.tick(&shell,&rx){let msg=app.settings.redact(&e.to_string());app.line("bad",&msg);app.menu("Chat");}
-    });
+    let mut app = App {
+        bar,
+        card,
+        pop,
+        bridge: worker::start(root.clone()),
+        root,
+        win,
+        settings,
+        hover: Default::default(),
+        page: String::new(),
+        rows: vec![],
+        models: vec![],
+        chat: Chat::default(),
+        history: vec![],
+        pending: None,
+        editing: None,
+        visible: true,
+        opened: false,
+        geometry: (0, 0),
+        save_at: None,
+    };
+    app.stats();
+    app.bar.show()?;
+    if let (Some(x), Some(y)) = (app.win["place"][0].as_i64(), app.win["place"][1].as_i64()) {
+        app.place(x as i32, y as i32);
+    } else {
+        app.home();
+    }
+    style(app.bar.window(), 18., false);
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(25),
+        move || {
+            if let Err(e) = app.tick(&shell, &rx) {
+                let msg = app.settings.redact(&e.to_string());
+                app.line("bad", &msg);
+                app.menu("Chat");
+            }
+        },
+    );
     slint::run_event_loop_until_quit()?;
     Ok(())
 }
-fn main()->Result<()>{
-    let mut args=std::env::args_os().skip(1);
-    if args.next().as_deref()==Some(std::ffi::OsStr::new("--self-test")){
-        return self_test(&PathBuf::from(args.next().context("missing output path")?))
+fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let flag=args.next();
+    if flag.as_deref()==Some(std::ffi::OsStr::new("--ui-test")){return ui_test::run(PathBuf::from(args.next().context("missing output directory")?))}
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
+        return self_test(&PathBuf::from(args.next().context("missing output path")?));
     }
-    let root=sightline_secrets::data_dir()?;
-    let result=launch(root.clone());
-    if let Err(e)=&result&&let Ok(s)=Settings::open(&root){sightline_agent::crash(&root,&s,&e.to_string());}
+    let root = sightline_secrets::data_dir()?;
+    let result = launch(root.clone());
+    if let Err(e) = &result
+        && let Ok(s) = Settings::open(&root)
+    {
+        sightline_agent::crash(&root, &s, &e.to_string());
+    }
     result
 }
