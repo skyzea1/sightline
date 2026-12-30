@@ -938,6 +938,8 @@ class Agent:
                 self.runner.view = self.runner.watch.thumb = None
                 self.eyes.screen.shown = self.eyes.screen._last = None
             self.hands.disarm()
+            if self.runner.overlay and hasattr(self.runner.overlay, "ghost_done"):
+                self.runner.overlay.ghost_done()
             self._opened = None
             self.out.seconds = time.perf_counter() - self.start
             if not self._early:

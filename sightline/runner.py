@@ -1205,7 +1205,11 @@ class Runner(Reflex):
         if self.overlay and CONFIG.get("SIGHTLINE_GHOST_CURSOR", "1") != "0":
             rect = control.rect if control else (x - 18, y - 18, x + 18, y + 18)
             if hasattr(self.overlay, "ghost"):
-                self.overlay.ghost(rect, kind, x, y)
+                label = "Sightline" if CONFIG.get("SIGHTLINE_GHOST_LABEL", "1") != "0" else ""
+                try:
+                    self.overlay.ghost(rect, kind, x, y, label=label)
+                except TypeError:
+                    self.overlay.ghost(rect, kind, x, y)
 
     def _in_training(self) -> bool:
         """An aim trainer is in front and holds the pointer. Nothing can be clicked there: a click is a shot."""
@@ -2108,6 +2112,7 @@ class Runner(Reflex):
                 self.pinned_hwnd = bw.hwnd
                 self.hands.target_hwnd = bw.hwnd
                 self.pinned_tab = tab.name
+                self._ghost(tab, *tab.center, "click")
                 if self.eyes.invoke_control(tab, *tab.center):
                     return Result("ok", f'switched to tab "{tab.name[:60]}" in "{bw.title[:40]}"')
                 if not bg_mode and desktop.activate(bw.hwnd):

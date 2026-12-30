@@ -968,3 +968,53 @@ def test_v201_structured_tooltips_format():
         parsed_title, parsed_rows = Panel._parse_tip(raw.replace("\\n", "\n"))
         assert parsed_title.endswith(":"), f"Missing title in tooltip: {raw[:60]}"
         assert len(parsed_rows) >= 2 and all(k.endswith(":") and v for k, v in parsed_rows), f"Unstructured tooltip: {raw[:80]}"
+
+
+def test_v202_mirage_ghost_cursor_glide_and_label_toggle(monkeypatch):
+    from types import SimpleNamespace
+    from sightline import eyes as eyes_mod, hands as hands_mod, models, overlay as ov_mod, runner as runner_mod, script
+
+    # 1. Verify smooth cubic ease-out glide interpolation between targets
+    g = dict(sx=100.0, sy=200.0, tx=500.0, ty=400.0, rect=(480, 380, 520, 420), kind="click", label="Sightline", started=10.0, glide=0.20, fade_at=0.0)
+    x0, y0, a0 = ov_mod._ghost_pos(g, 10.0)
+    xm, ym, am = ov_mod._ghost_pos(g, 10.10)
+    x1, y1, a1 = ov_mod._ghost_pos(g, 10.25)
+    assert (x0, y0) == (100.0, 200.0) and a0 < 0
+    assert 100.0 < xm < 500.0 and 200.0 < ym < 400.0 and am < 0
+    assert (x1, y1) == (500.0, 400.0) and a1 > 0
+
+    # 2. Verify SIGHTLINE_GHOST_LABEL controls the "Sightline" name-tag pill (default On, can toggle Off)
+    seen = []
+    fake_overlay = SimpleNamespace(
+        ghost=lambda rect, kind="click", x=None, y=None, label="Sightline": seen.append((kind, label)),
+        ghost_done=lambda: seen.append(("done", "")),
+        flash=lambda rect: None,
+        marks=lambda items: None,
+        trail=lambda x, y: None,
+    )
+    win = SimpleNamespace(hwnd=600, title="Demo", exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(0, 0, 1000, 700), pid=666)
+    c_btn = eyes_mod.Control(id=1, role="button", name="Next", rect=(100, 100, 180, 130), value="", key=(7, 1), hwnd=600)
+
+    class _FakeEyes:
+        def scene(self, timeout=0.6, hwnd=0):
+            return eyes_mod.Scene(win, [c_btn], False, True, 1.0)
+        def invoke_control(self, c, x=-1, y=-1):
+            return True
+
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "keep")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_GHOST_CURSOR", "1")
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_GHOST_LABEL", "1")
+    monkeypatch.setattr(runner_mod.desktop, "exists", lambda hw: hw == 600)
+    monkeypatch.setattr(runner_mod.desktop, "shown", lambda hw: hw == 600)
+    monkeypatch.setattr(runner_mod.desktop, "foreground", lambda: 999)
+    r = runner_mod.Runner(_FakeEyes(), hands_mod.Hands(watch_user=False), overlay=fake_overlay)
+    r.pinned_hwnd = 600
+    r.seen = r._scene()
+
+    assert r.run(script.parse("click #1")).status in ("ok", "weak")
+    assert seen == [("click", "Sightline")]
+
+    seen.clear()
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_GHOST_LABEL", "0")
+    assert r.run(script.parse("click #1")).status in ("ok", "weak")
+    assert seen == [("click", "")]

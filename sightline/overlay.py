@@ -86,7 +86,7 @@ class _Painter:
         self.items: list[Drawing] = []
         self.born: dict[int, float] = {}
         self.ripple: tuple | None = None
-        self.ghost: tuple | None = None      # (x, y, rect, kind, begun) virtual ghost cursor for UIA mode
+        self.ghost: dict | None = None       # persistent gliding Mirage ghost cursor state for UIA mode
         self.trail: list[tuple] = []     # where Sightline moved the pointer: x, y, when
         self.shown = False
         self.moving = False              # an animation is going on
@@ -198,32 +198,54 @@ class _Painter:
                 c.ink(ring, ink.COLOURS["blue"], 3 * u, 1 - k)
                 self.moving = True
         if self.ghost:
-            gx, gy, grect, gkind, begun = self.ghost
-            k = (now - begun) / 0.55
-            if k >= 1:
+            g = self.ghost
+            gx, gy, arrived = _ghost_pos(g, now)
+            fade_at = g["fade_at"] or (g["started"] + g["glide"] + 3.2)
+            if now >= fade_at + 0.28:
                 self.ghost = None
             else:
-                fade = 1.0 - (k ** 1.6)
+                alpha = 1.0 if now < fade_at else max(0.0, 1.0 - (now - fade_at) / 0.28)
+                gkind, grect, glabel = g["kind"], g["rect"], g["label"]
                 accent = 0x38BDF8 if gkind == "click" else 0xA78BFA
-                tip_col = 0x7DD3FC if gkind == "click" else 0xC4B5FD
-                if grect and grect[2] > grect[0] and grect[3] > grect[1]:
-                    l, t, r, b = grect
-                    c.ink([(l, t), (r, t), (r, b), (l, b), (l, t)], accent, 2.0 * u, 0.55 * fade)
-                rad = (6 + 20 * k) * u
-                ring = [(gx + rad * math.cos(i / 28 * math.tau), gy + rad * math.sin(i / 28 * math.tau)) for i in range(29)]
-                c.ink(ring, accent, 2.5 * u, 0.85 * fade)
-                ptr = [
-                    (gx, gy),
-                    (gx, gy + 18 * u),
-                    (gx + 5 * u, gy + 14 * u),
-                    (gx + 9 * u, gy + 21 * u),
-                    (gx + 12 * u, gy + 19.5 * u),
-                    (gx + 8 * u, gy + 12.5 * u),
-                    (gx + 14 * u, gy + 12 * u),
-                    (gx, gy),
+                echo_rim = 0xF472B6 if gkind == "click" else 0x38BDF8
+                scale = 1.0
+                if arrived >= 0:
+                    if arrived < 0.18:
+                        scale = 1.0 - 0.14 * math.sin((arrived / 0.18) * math.pi)
+                    rk = arrived / 0.55
+                    if rk < 1.0:
+                        rfade = (1.0 - rk ** 1.5) * alpha
+                        if grect and grect[2] > grect[0] and grect[3] > grect[1]:
+                            l, t, r, b = grect
+                            c.ink([(l, t), (r, t), (r, b), (l, b), (l, t)], accent, 2.0 * u, 0.5 * rfade)
+                        rad = (6 + 22 * rk) * u
+                        ring = [(gx + rad * math.cos(i / 28 * math.tau), gy + rad * math.sin(i / 28 * math.tau)) for i in range(29)]
+                        c.ink(ring, accent, 2.4 * u, 0.85 * rfade)
+                su = u * scale
+                base_ptr = [
+                    (0.0, 0.0),
+                    (0.0, 19.5 * su),
+                    (5.2 * su, 15.0 * su),
+                    (9.4 * su, 22.5 * su),
+                    (12.4 * su, 21.0 * su),
+                    (8.4 * su, 13.5 * su),
+                    (14.8 * su, 13.0 * su),
                 ]
-                c.ink(ptr, 0x0B1220, 3.6 * u, 0.75 * fade)
-                c.ink(ptr, tip_col, 2.0 * u, 0.95 * fade)
+                ex, ey = gx + 4.5 * su, gy + 5.5 * su
+                echo_ptr = [(ex + px, ey + py) for px, py in base_ptr]
+                main_ptr = [(gx + px, gy + py) for px, py in base_ptr]
+                c.polygon(echo_ptr, accent, int(115 * alpha), edge=echo_rim, edge_width=1.6 * u, edge_alpha=int(180 * alpha))
+                c.polygon(main_ptr, 0xF8FAFC, int(248 * alpha), edge=0x0F172A, edge_width=1.7 * u, edge_alpha=int(225 * alpha))
+                if glabel:
+                    fsize = max(10, round(11.5 * u))
+                    tw, th = c.measure(glabel, fsize, 180 * u)
+                    px_pad, py_pad = round(7 * u), round(3 * u)
+                    bx, by = round(gx + 15 * u), round(gy + 19 * u)
+                    bw, bh = tw + 2 * px_pad, th + 2 * py_pad
+                    pill_rect = (bx, by, bx + bw, by + bh)
+                    c.fill(pill_rect, 0x141826, int(232 * alpha), bh / 2)
+                    c.ink([(bx + 4, by), (bx + bw - 4, by), (bx + bw - 4, by + bh), (bx + 4, by + bh), (bx + 4, by)], accent, 1.2 * u, 0.55 * alpha)
+                    c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xF8FAFC, alpha)
                 self.moving = True
         wanted = bool(self.items or self.ripple or self.trail or self.ghost)
         if wanted or self.shown:
@@ -244,8 +266,29 @@ class _Painter:
         elif kind == "flash":
             self.ripple = ((value[0] + value[2]) / 2, (value[1] + value[3]) / 2, time.perf_counter())
         elif kind == "ghost":
-            gx, gy, grect, gkind = value
-            self.ghost = (gx, gy, grect, gkind, time.perf_counter())
+            tx, ty, grect, gkind, glabel = value
+            now = time.perf_counter()
+            if self.ghost:
+                sx, sy, _ = _ghost_pos(self.ghost, now)
+            else:
+                sx, sy = tx - 26 * self.unit, ty + 18 * self.unit
+            dist = math.hypot(tx - sx, ty - sy)
+            glide = min(0.28, max(0.11, dist / 2400.0))
+            self.ghost = dict(sx=sx, sy=sy, tx=tx, ty=ty, rect=grect, kind=gkind, label=glabel, started=now, glide=glide, fade_at=0.0)
+        elif kind == "ghost_done":
+            if self.ghost and not self.ghost["fade_at"]:
+                self.ghost["fade_at"] = time.perf_counter()
+
+
+def _ghost_pos(g: dict, now: float) -> tuple[float, float, float]:
+    """Return (x, y, seconds_since_arrival) with cubic ease-out glide interpolation."""
+    elapsed = max(0.0, now - g["started"])
+    glide = max(0.001, g["glide"])
+    t = min(1.0, elapsed / glide)
+    e = 1.0 - (1.0 - t) ** 3
+    gx = g["sx"] + (g["tx"] - g["sx"]) * e
+    gy = g["sy"] + (g["ty"] - g["sy"]) * e
+    return gx, gy, elapsed - glide
 
 
 def _bounds(points: list) -> Rect:
@@ -328,11 +371,15 @@ class Overlay:
     def flash(self, rect: Rect) -> None:
         self._send("flash", rect, spawn=False)
 
-    def ghost(self, rect: Rect, kind: str = "click", x: int | None = None, y: int | None = None) -> None:
-        """Render a click-through virtual ghost cursor + ripple at a UIA target without stealing the real mouse."""
+    def ghost(self, rect: Rect, kind: str = "click", x: int | None = None, y: int | None = None, label: str = "Sightline") -> None:
+        """Glide the click-through Mirage ghost cursor to a UIA target without stealing the real mouse."""
         cx = x if x is not None else (rect[0] + rect[2]) // 2
         cy = y if y is not None else (rect[1] + rect[3]) // 2
-        self._send("ghost", (cx, cy, rect, kind), spawn=True)
+        self._send("ghost", (cx, cy, rect, kind, label), spawn=True)
+
+    def ghost_done(self) -> None:
+        """Smoothly fade out the persistent virtual ghost cursor when a task finishes."""
+        self._send("ghost_done", None, spawn=False)
 
     def close(self) -> None:
         if self._proc is None:

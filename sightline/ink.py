@@ -135,6 +135,11 @@ class Shapes:
             self.line(points, tone, width * extra, int(strength * alpha))
         self.line(points, colour, width, int(255 * alpha))
 
+    def polygon(self, points: list[Point], colour: int, alpha: int = 255, edge: int | None = None, edge_width: float = 0, edge_alpha: int = 255) -> None:
+        """Fallback outlined polygon for canvases without native polygon fill."""
+        closed = [*points, points[0]] if len(points) >= 3 else points
+        self.line(closed, colour, max(1.5, edge_width or 2.0), alpha)
+
 
 class Canvas(Shapes):
     """A transparent picture the size of the screen, shown through a window that lets every click through."""
@@ -230,6 +235,27 @@ class Canvas(Shapes):
         self.g.GdipFillPath(self.on, brush, path)
         self.g.GdipDeletePath(path)
         self.g.GdipDeleteBrush(brush)
+
+    def polygon(self, points: list[Point], colour: int, alpha: int = 255, edge: int | None = None, edge_width: float = 0, edge_alpha: int = 255) -> None:
+        """Filled anti-aliased polygon with optional crisp outline (used for the Mirage ghost cursor)."""
+        if len(points) < 3:
+            return
+        flat = (c_float * (2 * len(points)))()
+        for i, (x, y) in enumerate(points):
+            flat[2 * i], flat[2 * i + 1] = x - self.x, y - self.y
+        path, brush = c_void_p(), c_void_p()
+        self.g.GdipCreatePath(0, byref(path))
+        self.g.GdipAddPathPolygon(path, flat, len(points))
+        self.g.GdipCreateSolidFill((max(0, min(255, int(alpha))) << 24) | (colour & 0xFFFFFF), byref(brush))
+        self.g.GdipFillPath(self.on, brush, path)
+        self.g.GdipDeleteBrush(brush)
+        if edge is not None and edge_width > 0 and edge_alpha > 0:
+            pen = c_void_p()
+            self.g.GdipCreatePen1((max(0, min(255, int(edge_alpha))) << 24) | (edge & 0xFFFFFF), c_float(edge_width), 2, byref(pen))
+            self.g.GdipSetPenLineJoin(pen, 2)
+            self.g.GdipDrawPath(self.on, pen, path)
+            self.g.GdipDeletePen(pen)
+        self.g.GdipDeletePath(path)
 
     def words(self, text: str, x: float, y: float, size: int, wide: float, colour: int, alpha: float = 1.0) -> None:
         brush = c_void_p()

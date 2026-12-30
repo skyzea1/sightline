@@ -603,7 +603,10 @@ class Panel:
                       info="Mouse cursor:\nKeep mine: Clicks and types in the background without stealing your mouse, and snaps your pointer back if a visual click is needed.\nSnap-back only: Always clicks visually, then returns your mouse right away.\nNormal: Visibly moves your mouse cursor across the screen to click.")
         ghost_on = CONFIG.get("SIGHTLINE_GHOST_CURSOR", "1") != "0"
         y = self._row(c, y, "adv-ghost", "Show virtual cursor in UIA mode", lambda: (models.save_env("SIGHTLINE_GHOST_CURSOR", "0" if ghost_on else "1"), self.advanced()), "On" if ghost_on else "Off",
-                      info="Virtual ghost cursor:\nOn: Shows a glowing ghost pointer and ripple where Sightline clicks or types in the background without touching your mouse.\nOff: Runs silently in the background with no cursor animation.")
+                      info="Virtual ghost cursor:\nOn: Glides a Mirage ghost pointer and ripple across targets where Sightline clicks or types without touching your mouse.\nOff: Runs silently in the background with no cursor animation.")
+        ghost_lbl_on = CONFIG.get("SIGHTLINE_GHOST_LABEL", "1") != "0"
+        y = self._row(c, y, "adv-ghost-label", "Ghost cursor name tag", lambda: (models.save_env("SIGHTLINE_GHOST_LABEL", "0" if ghost_lbl_on else "1"), self.advanced()), "On" if ghost_lbl_on else "Off",
+                      info="Ghost cursor name tag:\nOn: Shows a small \"Sightline\" badge next to the virtual ghost cursor so you can tell it apart from your real mouse.\nOff: Shows only the gliding Mirage ghost cursor without a text label.")
         y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
                       info="Session stats bar:\nOn: Shows turns, speed (tok/s), token usage, cache hit %, and context used at the bottom of the card.\nOff: Hides the bottom stats bar for a cleaner look.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),

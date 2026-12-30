@@ -2,6 +2,12 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.2] - 2026-12-30
+
+### New Features
+- **Gliding Mirage Virtual Ghost Cursor (`sightline/overlay.py`, `sightline/ink.py`):** Upgraded the click-through virtual cursor to smoothly glide with cubic ease-out between native UIA targets (buttons, links, tabs, checkboxes, and form fields), bounce on click arrival with an expanding ripple, render a filled pearl-white + cyan-magenta holographic Mirage pointer matching the app icon, and fade out smoothly when a task completes.
+- **Toggleable `"Sightline"` Name Tag Pill (`sightline/panel.py`):** Added a multiplayer-style `"Sightline"` badge next to the ghost cursor with an independent **Ghost cursor name tag** (`On` / `Off`, default `On`) toggle under **Settings → Advanced & API settings**.
+
 ## [v2.0.1] - 2026-12-30
 
 ### UI/UX Improvements
