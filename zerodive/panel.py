@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 
 from . import models, natural, updater
-from .look import BACK, KEY, NEXT, TICK, font, on_canvas
+from .look import BACK, INFO, KEY, NEXT, TICK, font, on_canvas
 from .models import CONFIG, EARS, PC_EARS, PROVIDERS, SPEECH, TITLES, ModelError, Offer, provider_of
 from .system import MAC, PC, desktop
 
@@ -29,6 +29,7 @@ class Panel:
         self.ears_note, self.ears_bad = "", False      # the line under the transcription model
         self.voice_note, self.voice_bad = "", False    # the line under the voices
         self.update_note, self.update_bad, self.updating = "", False, False
+        self._tip_win = None
         self.ears = False                   # the pages are about the transcription model
         self.provider = ""                  # the one whose models are listed
         self.offers: dict[tuple, list[Offer]] = {}     # by what they are for and the provider
@@ -93,6 +94,16 @@ class Panel:
             if typed:
                 self.field.insert(0, typed)
                 self._hint()
+        elif self.page == "custom_memory":
+            self.custom_memory()
+            if typed:
+                self.field.insert(0, typed)
+                self._hint()
+        elif self.page == "custom_url":
+            self.custom_url()
+            if typed:
+                self.field.insert(0, typed)
+                self._hint()
         elif self.page == "advanced":
             self.advanced()
         elif self.page == "updates":
@@ -125,6 +136,7 @@ class Panel:
         self.app._give_back()               # before the task goes on
         if self.keys:
             self.app._return_keyboard()     # while the card is still there; afterwards Windows picks a window itself
+        self._hide_tip()
         self.shown, self.page = False, ""
         self.turn += 1
         self.field.delete(0, "end")
@@ -180,7 +192,7 @@ class Panel:
             here[2]()
             if self.shown and self.page == page:       # a switch: say what it is now
                 self.app._announce(self._words())
-        elif page in ("models", "key", "custom_key"):
+        elif page in ("models", "key", "custom_key", "custom_memory", "custom_url"):
             self._entered()
         return "break"
 
@@ -195,7 +207,7 @@ class Panel:
             self.close()
         elif self.page in ("providers", "voices", "mic", "advanced", "updates"):
             self.main()
-        elif self.page == "custom_key":
+        elif self.page in ("custom_key", "custom_memory", "custom_url"):
             self.advanced()
         else:
             self.providers(self.ears)
@@ -237,8 +249,37 @@ class Panel:
         c.tag_bind(tag, "<Leave>", lambda _e: look(False))
         c.tag_bind(tag, "<ButtonRelease-1>", lambda _e: (c.configure(cursor=""), action()))
 
-    def _row(self, c: tk.Canvas, y: int, tag: str, title: str, action, value: str = "", under: str = "", mark: str = "", on: str = BG, tip: str = "") -> int:
-        """A line to click: what it is on the left, its value or a sign on the right, and maybe a smaller line under it."""
+    def _show_tip(self, text: str, x: int, y: int) -> None:
+        self._hide_tip()
+        if not text:
+            return
+        w = tk.Toplevel(self.app.root, bg="#262626")
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        frame = tk.Frame(w, bg="#262626", highlightbackground="#7a7a7a", highlightthickness=1)
+        frame.pack()
+        tk.Label(frame, text=text, bg="#262626", fg=INK, font=self.fonts["small"], justify="left",
+                 wraplength=self.px(260), padx=self.px(9), pady=self.px(6)).pack()
+        w.update_idletasks()
+        tw, th = w.winfo_reqwidth(), w.winfo_reqheight()
+        sx, sy, sr, sb = desktop.monitor_rect(x, y)
+        px_x = min(max(x + self.px(12), sx + self.px(6)), max(sx + self.px(6), sr - tw - self.px(6)))
+        px_y = y + self.px(16)
+        if px_y + th > sb - self.px(6):
+            px_y = max(sy + self.px(6), y - th - self.px(10))
+        w.geometry(f"+{px_x}+{px_y}")
+        self._tip_win = w
+
+    def _hide_tip(self) -> None:
+        if self._tip_win:
+            try:
+                self._tip_win.destroy()
+            except Exception:
+                pass
+            self._tip_win = None
+
+    def _row(self, c: tk.Canvas, y: int, tag: str, title: str, action, value: str = "", under: str = "", mark: str = "", on: str = BG, tip: str = "", info: str = "") -> int:
+        """A line to click: what it is on the left, its value or a sign on the right, optional (i) hover tooltip, and maybe a smaller line under it."""
         px, h = self.px, self.px(46 if under else 34)
         look = lambda colour: self._on(self.wide - px(8), h, px(9), colour, on)
         plate = c.create_image(px(4), y, anchor="nw", image=look(on), tags=tag)
@@ -248,10 +289,18 @@ class Panel:
             right -= px(20)
         room = right - px(14)
         if value:
-            shown = self._short(value, room - self.fonts["text"].measure(title) - px(14))
+            shown = self._short(value, room - self.fonts["text"].measure(title) - px(28 if info else 14))
             c.create_text(right, y + h / 2, anchor="e", text=shown, fill=DIM, font=self.fonts["text"], tags=tag)
             room -= self.fonts["text"].measure(shown) + px(10)
-        c.create_text(px(14), y + (px(15) if under else h / 2), anchor="w", text=self._short(title, room), fill=INK, font=self.fonts["text"], tags=tag)
+        short_title = self._short(title, room - (px(20) if info else 0))
+        c.create_text(px(14), y + (px(15) if under else h / 2), anchor="w", text=short_title, fill=INK, font=self.fonts["text"], tags=tag)
+        if info:
+            ix = px(14) + self.fonts["text"].measure(short_title) + px(10)
+            iy = y + (px(15) if under else h / 2)
+            itag = f"{tag}-info"
+            on_canvas(c, ix, iy, INFO, px(12), FAINT, anchor="center", tags=(tag, itag))
+            c.tag_bind(itag, "<Enter>", lambda e, t=info: self._show_tip(t, e.x_root, e.y_root))
+            c.tag_bind(itag, "<Leave>", lambda _e: self._hide_tip())
         if under:
             c.create_text(px(14), y + px(32), anchor="w", text=self._short(under, room, "small"), fill=FAINT, font=self.fonts["small"], tags=tag)
         self._press(c, tag, action, (plate, look(on), look(OVER)), ", ".join(x for x in ("Transcription model" if tag == "ears-model" else title, value, under, "chosen" if mark == TICK else "") if x), tip=tip)
@@ -265,9 +314,10 @@ class Panel:
         return self.art[look]
 
     def _begin(self, page: str) -> None:
-        if page != self.page or page in ("models", "key", "custom_key"):
+        self._hide_tip()
+        if page != self.page or page in ("models", "key", "custom_key", "custom_memory", "custom_url"):
             self.fresh, self.heading, self.about = True, "", ""
-            if page in ("models", "key", "custom_key"):
+            if page in ("models", "key", "custom_key", "custom_memory", "custom_url"):
                 self.at.pop(page, None)
         self.page = page
         self.turn += 1
@@ -356,7 +406,9 @@ class Panel:
         waiting = bool(model and model.levels is None)
         note = self.note
         if not note and levels:
-            if model and model.provider in ("fireworks", "groq", "ollama", "lmstudio", "custom"):
+            if model and model.provider == "fireworks":
+                note = "Fireworks reasoning_effort (Off disables thinking; ignored on non-reasoning models)."
+            elif model and model.provider in ("groq", "ollama", "lmstudio", "custom"):
                 note = f"Generic levels ({TITLES[model.provider]} does not list per-model efforts); ignored if unsupported."
             else:
                 note = "Used for corrections, multi-step requests and retries."
@@ -458,16 +510,74 @@ class Panel:
         vis = CONFIG.get("ZERODIVE_VISION", "auto")
         prm = CONFIG.get("ZERODIVE_PROMPT", "auto")
         mem = CONFIG.get("ZERODIVE_MEMORY", "450000")
-        y = self._row(c, y, "adv-vision", "Vision screenshots", lambda: self._cycle_env("ZERODIVE_VISION", ("auto", "always", "never"), "auto"), vision_labels.get(vis, vis))
-        y = self._row(c, y, "adv-prompt", "Instruction prompt", lambda: self._cycle_env("ZERODIVE_PROMPT", ("auto", "short", "full"), "auto"), prompt_labels.get(prm, prm))
-        y = self._row(c, y, "adv-memory", "Chat memory", lambda: self._cycle_env("ZERODIVE_MEMORY", ("450000", "200000", "100000"), "450000"), mem_labels.get(mem, mem))
-        y = self._row(c, y, "adv-backups", "Free fallback models", lambda: self._toggle_env("ZERODIVE_BACKUPS"), "On" if CONFIG.get("ZERODIVE_BACKUPS") == "1" else "Off")
-        y = self._row(c, y, "adv-adaptive", "Adaptive vision FPS", lambda: self._toggle_env("ZERODIVE_ADAPTIVE_FPS"), "On" if CONFIG.get("ZERODIVE_ADAPTIVE_FPS") == "1" else "Off")
-        y = self._row(c, y, "adv-idle", "Idle screen sampling", lambda: self._toggle_env("ZERODIVE_IDLE_FPS"), "On" if CONFIG.get("ZERODIVE_IDLE_FPS") == "1" else "Off")
-        y = self._row(c, y, "adv-syskeys", f"Use {PC} system keys", lambda: self._toggle_env("ZERODIVE_USE_SYSTEM_KEYS"), "On" if CONFIG.get("ZERODIVE_USE_SYSTEM_KEYS") == "1" else "Off")
-        y = self._row(c, y, "adv-custom-key", "Custom endpoint API key", self.custom_key, "Saved" if CONFIG.get("ZERODIVE_API_KEY") else "Not set", mark=NEXT)
-        y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT))
-        self._end(head, y, 520)
+        mem_disp = mem_labels.get(mem, f"{int(mem)//1000}k tokens" if mem.isdigit() and int(mem) >= 1000 else f"{mem} tokens")
+        y = self._row(c, y, "adv-vision", "Vision screenshots", lambda: self._cycle_env("ZERODIVE_VISION", ("auto", "always", "never"), "auto"), vision_labels.get(vis, vis),
+                      info="Click to cycle: When needed (default, only sends screenshots when controls aren't enough), Always (every step, higher API cost), or Never (text UI controls only).")
+        y = self._row(c, y, "adv-prompt", "Instruction prompt", lambda: self._cycle_env("ZERODIVE_PROMPT", ("auto", "short", "full"), "auto"), prompt_labels.get(prm, prm),
+                      info="Click to cycle: Auto (short for local/small models, full for large models), Short (saves input tokens), or Full (complete instructions).")
+        y = self._row(c, y, "adv-memory", "Chat memory", self.custom_memory, mem_disp, mark=NEXT,
+                      info="Click to choose a preset or type any custom token budget (e.g. 64000, 200000, 450000). Lower values reduce API cost and RAM.")
+        y = self._row(c, y, "adv-backups", "Free fallback models", lambda: self._toggle_env("ZERODIVE_BACKUPS"), "On" if CONFIG.get("ZERODIVE_BACKUPS") == "1" else "Off",
+                      info="Click to toggle On/Off. When a free OpenRouter model is rate-limited, automatically falls back to free Google Gemma models.")
+        y = self._row(c, y, "adv-adaptive", "Adaptive vision FPS", lambda: self._toggle_env("ZERODIVE_ADAPTIVE_FPS"), "On" if CONFIG.get("ZERODIVE_ADAPTIVE_FPS") == "1" else "Off",
+                      info="Click to toggle On/Off. Experimental: sends up to 3 changed window images per second during actions. Faster reactions, higher API token cost.")
+        y = self._row(c, y, "adv-idle", "Idle screen sampling", lambda: self._toggle_env("ZERODIVE_IDLE_FPS"), "On" if CONFIG.get("ZERODIVE_IDLE_FPS") == "1" else "Off",
+                      info="Click to toggle On/Off. Samples the foreground window locally at 3 FPS while idle (kept in RAM only, never uploaded). Leave Off to save CPU/RAM.")
+        y = self._row(c, y, "adv-syskeys", f"Use {PC} system keys", lambda: self._toggle_env("ZERODIVE_USE_SYSTEM_KEYS"), "On" if CONFIG.get("ZERODIVE_USE_SYSTEM_KEYS") == "1" else "Off",
+                      info=f"Click to toggle On/Off. Lets ZeroDive read API keys already stored in {PC} environment variables (default Off for privacy).")
+        y = self._row(c, y, "adv-custom-url", "Custom endpoint URL", self.custom_url, "Saved" if CONFIG.get("ZERODIVE_BASE_URL") else "Not set", mark=NEXT,
+                      info="Click to edit or clear ZERODIVE_BASE_URL for any custom OpenAI-compatible API server (e.g. https://host/v1).")
+        y = self._row(c, y, "adv-custom-key", "Custom endpoint API key", self.custom_key, "Saved" if CONFIG.get("ZERODIVE_API_KEY") else "Not set", mark=NEXT,
+                      info="Click to set or clear ZERODIVE_API_KEY (Bearer token) used with your custom endpoint URL.")
+        y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),
+                      info="Opens the folder where ZeroDive saves your settings (.env, window.json), logs, and local speech/voice models.")
+        self._end(head, y, 560)
+
+    def custom_memory(self, problem: str = "") -> None:
+        """Choose a preset or enter a custom chat memory token limit."""
+        self.wants = "ZERODIVE_MEMORY"
+        self._begin("custom_memory")
+        y = self._title("Chat memory (tokens)")
+        now = CONFIG.get("ZERODIVE_MEMORY", "450000")
+        self.about = words = problem or f"Current: {now} tokens. Enter any number from 8000 to 2000000 and press Enter, or pick a preset below."
+        self.heading += ". Type a token limit, then press Enter"
+        y = self._input(y, "e.g. 128000")
+        item = self.body.create_text(self.px(14), self.px(8), anchor="nw", width=self.wide - self.px(28), text=words, font=self.fonts["small"], fill=BAD if problem else FAINT)
+        y2 = self.body.bbox(item)[3] + self.px(10)
+        w, h = self.wide - self.px(8), self.px(34)
+        usual, bright = self._on(w, h, h // 2, BLUE, BG), self._on(w, h, h // 2, "#b4d9fb", BG)
+        plate = self.body.create_image(self.px(4), y2, anchor="nw", image=usual, tags="save")
+        self.body.create_text(self.wide / 2, y2 + h / 2, text="Save custom value", fill=DARK, font=self.fonts["bold"], tags="save")
+        self._press(self.body, "save", self._entered, (plate, usual, bright), "Save custom value")
+        y3 = y2 + h + self.px(8)
+        for val, lbl in (("64000", "64k tokens (lightweight)"), ("128000", "128k tokens"), ("200000", "200k tokens"), ("450000", "450k tokens (default)")):
+            y3 = self._row(self.body, y3, f"mem-{val}", lbl, lambda v=val: (models.unset_env("ZERODIVE_MEMORY") if v == "450000" else models.save_env("ZERODIVE_MEMORY", v), self.advanced()),
+                           mark=TICK if now == val else "")
+        self._end(y, y3 + self.px(4))
+
+    def custom_url(self, problem: str = "") -> None:
+        """Edit or clear ZERODIVE_BASE_URL for custom OpenAI-compatible endpoints."""
+        self.wants = "ZERODIVE_BASE_URL"
+        self._begin("custom_url")
+        y = self._title("Custom endpoint URL")
+        now = CONFIG.get("ZERODIVE_BASE_URL", "")
+        self.about = words = problem or (f"Current: {now}" if now else "Enter the base URL of any OpenAI-compatible API (must start with https:// or http://).")
+        self.heading += ". Type the address, then press Enter"
+        y = self._input(y, "https://example.com/v1")
+        if now and not problem:
+            self.field.insert(0, now)
+            self._hint()
+        item = self.body.create_text(self.px(14), self.px(8), anchor="nw", width=self.wide - self.px(28), text=words, font=self.fonts["small"], fill=BAD if problem else FAINT)
+        y2 = self.body.bbox(item)[3] + self.px(10)
+        w, h = self.wide - self.px(8), self.px(34)
+        usual, bright = self._on(w, h, h // 2, BLUE, BG), self._on(w, h, h // 2, "#b4d9fb", BG)
+        plate = self.body.create_image(self.px(4), y2, anchor="nw", image=usual, tags="save")
+        self.body.create_text(self.wide / 2, y2 + h / 2, text="Save", fill=DARK, font=self.fonts["bold"], tags="save")
+        self._press(self.body, "save", self._entered, (plate, usual, bright), "Save")
+        y3 = y2 + h + self.px(6)
+        if now:
+            y3 = self._row(self.body, y3, "clear-custom-url", "Clear saved URL", lambda: (models.unset_env("ZERODIVE_BASE_URL"), self.advanced()))
+        self._end(y, y3 + self.px(4))
 
     def custom_key(self, problem: str = "") -> None:
         """Set or clear ZERODIVE_API_KEY for a custom OpenAI-compatible address."""
@@ -755,6 +865,21 @@ class Panel:
             first = next((o for o in known if words.lower() in (o.id.lower(), o.title.lower())), None)
             if words and (first or not known):
                 self.choose(first or Offer(words, words.rpartition("/")[2]))
+        elif self.page == "custom_memory":
+            digits = "".join(ch for ch in words if ch.isdigit())
+            if not digits or not (8000 <= int(digits) <= 2_000_000):
+                return self.custom_memory("Enter a number between 8000 and 2000000.")
+            models.save_env("ZERODIVE_MEMORY", digits)
+            self.advanced()
+        elif self.page == "custom_url":
+            if not words.startswith(("http://", "https://")):
+                return self.custom_url("Address must start with https:// or http://.")
+            try:
+                models.save_env("ZERODIVE_BASE_URL", words)
+            except (ValueError, OSError) as e:
+                return self.custom_url(f"That could not be saved: {e}.")
+            self.offers.pop((False, "custom"), None)
+            self.advanced()
         elif self.page == "custom_key":
             if not words:
                 return self.custom_key("Paste a key first, or use Clear saved key.")

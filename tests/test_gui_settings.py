@@ -92,3 +92,9 @@ def test_updater_version_and_sha(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         updater.download_and_verify(info, target)
     assert not staged.exists()
+
+
+def test_fireworks_levels_official():
+    assert models.levels_of("fireworks", "accounts/fireworks/models/deepseek-v4") == ["none", "low", "medium", "high", "xhigh", "max"]
+    assert models.PROVIDERS["fireworks"].extra == {"reasoning_effort": "none"}
+    assert look.INFO in look._APPLE

@@ -262,7 +262,9 @@ class Kokoro:
     def _load(self) -> None:
         import onnxruntime as ort
         options = ort.SessionOptions()
-        options.intra_op_num_threads, options.log_severity_level = max(1, min(4, (os.cpu_count() or 2) // 2)), 4
+        options.intra_op_num_threads, options.log_severity_level = max(1, min(2, (os.cpu_count() or 2) // 2)), 4
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
         net = ort.InferenceSession(str(self.FOLDER / "model.int8.onnx"), sess_options=options, providers=["CPUExecutionProvider"])
         self._tokens = {}
         for line in (self.FOLDER / "tokens.txt").read_text("utf-8").splitlines():
@@ -314,7 +316,7 @@ class Kokoro:
         if stopped():
             return np.zeros(0, "float32")
         if (text, voice) not in self._made:
-            while len(self._made) >= 24:
+            while len(self._made) >= 8:
                 self._made.pop(next(iter(self._made)))
             self._made[text, voice] = self._make(text, voice)
         return self._made[text, voice]

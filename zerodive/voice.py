@@ -166,6 +166,8 @@ class SpeechGate:
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.inter_op_num_threads = options.intra_op_num_threads = 1
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
         options.log_severity_level = 4
         vad = Path(__file__).with_name("silero_vad_v6.onnx")
         if not vad.exists():
@@ -572,6 +574,8 @@ class OnPC:
         import onnxruntime as ort
         options = ort.SessionOptions()
         options.intra_op_num_threads, options.log_severity_level = 2, 4
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
         encoder, decoder = (ort.InferenceSession(str(self.FOLDER / Path(name).name), sess_options=options, providers=["CPUExecutionProvider"])
                             for name in list(self.FILES)[:2])
         known = json.loads((self.FOLDER / "tokenizer.json").read_text("utf-8"))

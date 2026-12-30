@@ -50,7 +50,7 @@ PROVIDERS = {
     "anthropic": Provider("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "claude-haiku-5-5"),
     "gemini": Provider("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-3.5-flash-lite"),
     "moonshot": Provider("https://api.moonshot.ai/v1", "MOONSHOT_API_KEY", "kimi-k3.2-flash", {"reasoning_effort": "low"}),
-    "fireworks": Provider("https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY"),
+    "fireworks": Provider("https://api.fireworks.ai/inference/v1", "FIREWORKS_API_KEY", "", {"reasoning_effort": "none"}),
     "groq": Provider("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
     "ollama": Provider("http://127.0.0.1:11434/v1", ""),
     "lmstudio": Provider("http://127.0.0.1:1234/v1", ""),
@@ -90,6 +90,8 @@ def levels_of(provider: str, model: str) -> list[str]:
         return ["low", "medium", "high"] if re.search(r"gemini-4", model) else ["minimal", "low", "medium", "high"]
     if provider == "moonshot":
         return ["low", "high", "max"]
+    if provider == "fireworks":
+        return ["none", "low", "medium", "high", "xhigh", "max"]
     if provider == "anthropic":
         return []                    # its OpenAI-style address ignores the effort
     return ["none", "low", "medium", "high"]

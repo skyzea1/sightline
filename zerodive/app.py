@@ -133,6 +133,8 @@ class App:
         self.screen_reader = bool(self.settings.get("screen_reader", False))       # tells everything in words, and works without a mouse
         self.reading = 0                           # which line of the chat was read last
         self.update_info = None
+        self.bar_hidden = False
+        self.tray = None
         self._build()
         if problem:
             self._add("zerodive", problem)
@@ -278,7 +280,19 @@ class App:
         self.hwnd = self.parts[0]
         for part in self.parts:
             desktop.click_through(part, False)
-        desktop.on_taskbar(self.hwnd)
+        if not MAC and hasattr(desktop, "off_taskbar"):
+            desktop.off_taskbar(self.hwnd)
+            ico = str(BUNDLE / "zerodive" / "zerodive.ico")
+            self.tray = desktop.TrayIcon(
+                ico,
+                on_toggle=lambda: self.ui.put(self.toggle_bar),
+                on_settings=lambda: self.ui.put(self._tray_settings),
+                on_mic=lambda: self.ui.put(self.toggle_mic),
+                on_updates=lambda: self.ui.put(self._tray_updates),
+                on_quit=lambda: self.ui.put(self.quit),
+            )
+        else:
+            desktop.on_taskbar(self.hwnd)
         place = self.settings.get("place")
         self._go_home(tuple(place) if isinstance(place, list) and len(place) == 2 else None)
         if MAC:
@@ -438,6 +452,37 @@ class App:
                 if self.panel.shown and self.panel.page == "main":
                     self.panel.main()
             self.ui.put(notify)
+
+    def toggle_bar(self) -> None:
+        """Show or hide the floating bar from the system tray."""
+        self.bar_hidden = not self.bar_hidden
+        if self.bar_hidden:
+            if self.panel.shown:
+                self.panel.close()
+            self.back.visible(False)
+            for part in (self.root, self.card, self.closer):
+                part.withdraw()
+        else:
+            self.back.visible(True)
+            self.root.deiconify()
+            self._place()
+            if self.card_high:
+                self.card.deiconify()
+            self._stack()
+            self._show_status()
+
+    def _tray_settings(self) -> None:
+        if self.bar_hidden:
+            self.toggle_bar()
+        if not self.panel.shown:
+            self.panel.open()
+
+    def _tray_updates(self) -> None:
+        if self.bar_hidden:
+            self.toggle_bar()
+        if not self.panel.shown:
+            self.panel.open()
+        self.panel.updates(refresh=True)
 
     def _menu(self, _event=None) -> None:
         """Always there, also during a task or a question. Those wait until the settings are closed."""
@@ -1781,7 +1826,10 @@ class App:
         else:
             self.mouth = Mouth(ear, self.voice)
             self.mouth.enabled = self.speaker
-            self.mouth.prepare()
+            if self.speaker and self.voice != natural.BUILT_IN:
+                self.mouth.prepare()
+        if hasattr(desktop, "trim_memory"):
+            threading.Thread(target=desktop.trim_memory, daemon=True).start()
         ear.interrupted = self.mouth.hush
         self.ear = ear
         if on:
@@ -1819,6 +1867,8 @@ class App:
         if self.ear:
             with contextlib.suppress(Exception):
                 self.ear.close()
+        if self.tray:
+            self.tray.close()
         self.back.visible(False)
         for part in (self.root, self.card, self.closer):
             part.withdraw()

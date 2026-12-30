@@ -419,6 +419,170 @@ def on_taskbar(hwnd: int) -> None:
     _style(hwnd, lambda s: s & ~0x80 | 0x40000)
 
 
+def off_taskbar(hwnd: int) -> None:
+    """Hide the window from the Windows taskbar (used when ZeroDive lives in the system tray)."""
+    _style(hwnd, lambda s: (s | 0x80) & ~0x40000)
+
+
+def trim_memory() -> None:
+    """Ask Windows to release unused working-set pages after heavy ONNX model loads."""
+    import gc
+    gc.collect()
+    try:
+        kernel32.SetProcessWorkingSetSize.argtypes = [w.HANDLE, ctypes.c_size_t, ctypes.c_size_t]
+        kernel32.SetProcessWorkingSetSize.restype = w.BOOL
+        kernel32.SetProcessWorkingSetSize(kernel32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+    except Exception:
+        pass
+
+
+class TrayIcon:
+    """Pure Win32 notification-area (system tray) icon with left-click toggle and right-click menu."""
+
+    WM_TRAY = 0x8001
+    NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+    NIF_MESSAGE, NIF_ICON, NIF_TIP = 1, 2, 4
+    ID_SHOW, ID_SETTINGS, ID_MIC, ID_UPDATES, ID_QUIT = 1001, 1002, 1003, 1004, 1005
+
+    def __init__(self, icon_path: str, on_toggle, on_settings, on_mic, on_updates, on_quit):
+        import threading
+        self.icon_path = icon_path
+        self._callbacks = {
+            self.ID_SHOW: on_toggle,
+            self.ID_SETTINGS: on_settings,
+            self.ID_MIC: on_mic,
+            self.ID_UPDATES: on_updates,
+            self.ID_QUIT: on_quit,
+        }
+        self._on_toggle = on_toggle
+        self._hwnd = 0
+        self._hicon = 0
+        self._nid = None
+        self._closed = False
+        self._ready = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="ZeroDive tray")
+        self._thread.start()
+        self._ready.wait(2.0)
+
+    def _run(self) -> None:
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, ctypes.c_size_t, ctypes.c_ssize_t)
+
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [
+                ("style", w.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int), ("hInstance", w.HINSTANCE), ("hIcon", w.HICON),
+                ("hCursor", w.HICON), ("hbrBackground", w.HBRUSH), ("lpszMenuName", w.LPCWSTR),
+                ("lpszClassName", w.LPCWSTR),
+            ]
+
+        class NOTIFYICONDATAW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", w.DWORD), ("hWnd", w.HWND), ("uID", w.UINT), ("uFlags", w.UINT),
+                ("uCallbackMessage", w.UINT), ("hIcon", w.HICON), ("szTip", w.WCHAR * 128),
+                ("dwState", w.DWORD), ("dwStateMask", w.DWORD), ("szInfo", w.WCHAR * 256),
+                ("uVersion", w.UINT), ("szInfoTitle", w.WCHAR * 64), ("dwInfoFlags", w.DWORD),
+                ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", w.HICON),
+            ]
+
+        user32.DefWindowProcW.argtypes = [w.HWND, w.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.DefWindowProcW.restype = LRESULT
+        user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+        user32.CreateWindowExW.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID]
+        user32.CreateWindowExW.restype = w.HWND
+        user32.LoadImageW.argtypes = [w.HINSTANCE, w.LPCWSTR, w.UINT, ctypes.c_int, ctypes.c_int, w.UINT]
+        user32.LoadImageW.restype = w.HANDLE
+        user32.CreatePopupMenu.restype = w.HMENU
+        user32.AppendMenuW.argtypes = [w.HMENU, w.UINT, ctypes.c_size_t, w.LPCWSTR]
+        user32.TrackPopupMenu.argtypes = [w.HMENU, w.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.LPVOID]
+        user32.TrackPopupMenu.restype = w.UINT
+        user32.DestroyMenu.argtypes = [w.HMENU]
+        user32.DestroyIcon.argtypes = [w.HICON]
+        user32.DestroyWindow.argtypes = [w.HWND]
+        shell32.Shell_NotifyIconW.argtypes = [w.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+        shell32.Shell_NotifyIconW.restype = w.BOOL
+
+        def show_menu(hwnd):
+            menu = user32.CreatePopupMenu()
+            try:
+                user32.AppendMenuW(menu, 0, self.ID_SHOW, "Show / Hide ZeroDive")
+                user32.AppendMenuW(menu, 0, self.ID_SETTINGS, "Settings & API keys")
+                user32.AppendMenuW(menu, 0, self.ID_MIC, "Toggle Microphone")
+                user32.AppendMenuW(menu, 0, self.ID_UPDATES, "Check for updates")
+                user32.AppendMenuW(menu, 0x0800, 0, None)
+                user32.AppendMenuW(menu, 0, self.ID_QUIT, "Quit ZeroDive")
+                pt = w.POINT()
+                user32.GetCursorPos(ctypes.byref(pt))
+                user32.SetForegroundWindow(hwnd)
+                cmd = user32.TrackPopupMenu(menu, 0x0100 | 0x0002, pt.x, pt.y, 0, hwnd, None)
+                user32.PostMessageW(hwnd, 0, 0, 0)
+                if cmd in self._callbacks:
+                    self._callbacks[cmd]()
+            finally:
+                user32.DestroyMenu(menu)
+
+        def wndproc(hwnd, msg, wparam, lparam):
+            if msg == self.WM_TRAY:
+                ev = lparam & 0xFFFF
+                if ev in (0x0202, 0x0203):       # WM_LBUTTONUP / WM_LBUTTONDBLCLK
+                    self._on_toggle()
+                    return 0
+                if ev in (0x0205, 0x007B):       # WM_RBUTTONUP / WM_CONTEXTMENU
+                    show_menu(hwnd)
+                    return 0
+            elif msg == 0x0002:                  # WM_DESTROY
+                user32.PostQuitMessage(0)
+                return 0
+            return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        self._proc = WNDPROC(wndproc)
+        hinst = kernel32.GetModuleHandleW(None)
+        cls_name = f"ZeroDiveTray_{os.getpid()}"
+        wc = WNDCLASSW(lpfnWndProc=self._proc, hInstance=hinst, lpszClassName=cls_name)
+        user32.RegisterClassW(ctypes.byref(wc))
+        hwnd = user32.CreateWindowExW(0, cls_name, "ZeroDiveTray", 0, 0, 0, 0, 0, None, None, hinst, None)
+        if not hwnd:
+            self._ready.set()
+            return
+        self._hwnd = hwnd
+        hicon = user32.LoadImageW(None, self.icon_path, 1, 0, 0, 0x10 | 0x40) if self.icon_path and os.path.exists(self.icon_path) else 0
+        if not hicon:
+            hicon = user32.LoadIconW(None, ctypes.c_void_p(32512))
+        self._hicon = hicon
+        nid = NOTIFYICONDATAW(
+            cbSize=ctypes.sizeof(NOTIFYICONDATAW),
+            hWnd=hwnd,
+            uID=1,
+            uFlags=self.NIF_MESSAGE | self.NIF_ICON | self.NIF_TIP,
+            uCallbackMessage=self.WM_TRAY,
+            hIcon=hicon,
+            szTip="ZeroDive - Click to show/hide, right-click for menu",
+        )
+        self._nid = nid
+        self._shell32 = shell32
+        shell32.Shell_NotifyIconW(self.NIM_ADD, ctypes.byref(nid))
+        self._ready.set()
+        m = w.MSG()
+        while user32.GetMessageW(ctypes.byref(m), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(m))
+            user32.DispatchMessageW(ctypes.byref(m))
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if self._nid and hasattr(self, "_shell32"):
+                self._shell32.Shell_NotifyIconW(self.NIM_DELETE, ctypes.byref(self._nid))
+            if self._hwnd:
+                user32.PostMessageW(self._hwnd, 0x0010, 0, 0)
+            if self._hicon:
+                user32.DestroyIcon(self._hicon)
+        except Exception:
+            pass
+
+
 def stack(hwnds: list[int]) -> None:
     """Above every other window, the last one on top."""
     for hwnd in hwnds:
