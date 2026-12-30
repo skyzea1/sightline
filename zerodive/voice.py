@@ -659,12 +659,21 @@ class OnPC:
 
 
 
+def _wav(sound: np.ndarray) -> bytes:
+    body = io.BytesIO()
+    with wave.open(body, "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
+    return body.getvalue()
+
+
 class AssemblyAISTT:
     """Speech-to-text via AssemblyAI (sync endpoint for universal-3-6-pro / universal-2, async v2 fallback)."""
 
     SYNC_URL = "https://sync.assemblyai.com/transcribe"
 
     def __init__(self, model: str):
+        import httpx
         self.model, self.provider, self.problem = model or "universal-3-6-pro", "assemblyai", ""
         self.url, self.headers = address("assemblyai")
         self.http = httpx.Client(headers=self.headers, timeout=httpx.Timeout(45, connect=10))
@@ -738,6 +747,7 @@ class SpeechmaticsSTT:
     """Speech-to-text via Speechmatics Batch API (EU1)."""
 
     def __init__(self, model: str):
+        import httpx
         self.model, self.provider, self.problem = model or "enhanced", "speechmatics", ""
         self.url, self.headers = address("speechmatics")
         self.http = httpx.Client(headers=self.headers, timeout=httpx.Timeout(45, connect=10))
@@ -839,6 +849,7 @@ def _decode_wav(raw: bytes) -> tuple[np.ndarray, int]:
 
 
 def synthesize_cloud_tts(text: str, voice_id: str) -> tuple[np.ndarray, int]:
+    import httpx
     prov = cloud_tts_provider(voice_id)
     vid = voice_id.partition(":")[2]
     if prov == "assemblyai":

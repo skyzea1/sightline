@@ -146,6 +146,9 @@ def test_v106_features(tmp_path, monkeypatch):
     assert voice.cloud_tts_provider("sm:sarah") == "speechmatics"
     assert voice.voice_title("aai:aai-kyla") == "Kyla"
     assert voice.voice_title("sm:sarah") == "Sarah"
+    import numpy as np
+    pcm, sr = voice._decode_wav(voice._wav(np.zeros(1600, "float32")))
+    assert sr == voice.RATE and len(pcm) == 1600
 
     # 3. Custom prompt & system override save/load/clear
     monkeypatch.setattr(models, "CUSTOM_PROMPT", tmp_path / "custom_instructions.txt")
