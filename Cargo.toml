@@ -34,3 +34,6 @@ sightline-script = { path = "crates/sightline-script" }
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 sha2 = "0.10"
+sightline-agent = { path = "crates/sightline-agent" }
+sightline-voice = { path = "crates/sightline-voice" }
+sightline-updater = { path = "crates/sightline-updater" }

@@ -1,0 +1,242 @@
+export struct Row { label: string, detail: string, info: string }
+export struct Metric { label: string, value: string, tint: color }
+
+component Icon inherits Rectangle {
+    in property <string> glyph;
+    in property <string> description;
+    in property <bool> active;
+    callback pressed;
+    width: 28px; height: 28px; border-radius: 14px;
+    background: tap.has-hover ? #6a6a6a : transparent;
+    accessible-role: button;
+    accessible-label: description;
+    Text { text: root.glyph; font-family: "Segoe MDL2 Assets"; font-size: 15px;
+        horizontal-alignment: center; vertical-alignment: center;
+        color: root.active ? #92c7f9 : white; }
+    tap := TouchArea { clicked => { root.pressed(); } }
+}
+
+export component Bar inherits Window {
+    title: "Sightline";
+    no-frame: true; always-on-top: true; background: transparent;
+    default-font-family: "Segoe UI";
+    width: 300px; height: max(36px, min(136px, field.preferred-height + 16px));
+    in-out property <string> prompt <=> field.text;
+    in property <string> status;
+    in property <bool> busy;
+    in property <bool> mic;
+    in property <bool> speaker;
+    in property <bool> secret;
+    callback action(string);
+    callback move-by(float, float);
+    callback submit(string);
+    public function edit() { field.focus(); }
+    forward-focus: field;
+    Rectangle {
+        background: #585858; border-radius: self.height / 2;
+        grip := TouchArea {
+            width: 15px;
+            moved => { if self.pressed { root.move-by((self.mouse-x - self.pressed-x)/1px, (self.mouse-y - self.pressed-y)/1px); } }
+            clicked => { root.action("chat"); }
+        }
+        Rectangle {
+            x: 16px; y: 5px; width: parent.width - actions.width - 20px; height: parent.height - 10px;
+            clip: true;
+            if !root.busy && field.text == "": Text {
+                text: root.secret ? "API key" : "Ask Sightline";
+                color: #d4d6dc; font-size: 14px; vertical-alignment: center;
+            }
+            field := TextInput {
+                visible: !root.busy; width: parent.width;
+                height: max(parent.height, self.preferred-height);
+                y: min(0px, parent.height - self.height);
+                font-size: 14px; color: white;
+                wrap: word-wrap; single-line: false; vertical-alignment: center;
+                input-type: root.secret ? password : text;
+                selection-background-color: #386690;
+                key-pressed(event) => {
+                    if event.text == Key.Return && !event.modifiers.shift {
+                        if self.text != "" { root.submit(self.text); }
+                        return accept;
+                    }
+                    if event.text == Key.Escape { root.action("escape"); return accept; }
+                    return reject;
+                }
+            }
+            if root.busy: Text { text: root.status; font-size: 13px; color: white;
+                overflow: elide; vertical-alignment: center; }
+            if root.busy: TouchArea { clicked => { root.action("reveal"); } }
+        }
+        actions := HorizontalLayout {
+            x: parent.width - self.width - 5px; y: (parent.height - 28px)/2;
+            width: root.busy ? 112px : 84px; height: 28px;
+            if root.busy: Icon { glyph: "\u{e71a}"; description: "Stop"; pressed => { root.action("stop"); } }
+            Icon { glyph: "\u{e720}"; description: "Microphone"; active: root.mic; pressed => { root.action("mic"); } }
+            Icon { glyph: root.speaker ? "\u{e767}" : "\u{e74f}"; description: "Speak answers"; active: root.speaker; pressed => { root.action("speaker"); } }
+            Icon { glyph: "\u{e713}"; description: "Settings"; pressed => { root.action("settings"); } }
+        }
+        close := TouchArea {
+            x: parent.width - 15px; y: 0px; width: 15px; height: 15px;
+            clicked => { root.action("hide"); }
+        }
+        if close.has-hover: Rectangle {
+            x: parent.width - 15px; y: 0; width: 15px; height: 15px;
+            border-radius: 7.5px; background: #242426;
+            Text { text: "×"; color: white; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        }
+    }
+}
+
+component Pill inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <bool> selected;
+    callback hover(bool);
+    callback toggle;
+    height: 24px; border-radius: 12px;
+    background: hit.has-hover || selected ? #6a6a6a : #444446;
+    border-width: 1px; border-color: selected ? #92c7f9 : #525258;
+    HorizontalLayout {
+        padding-left: 6px; padding-right: 6px; spacing: 4px; alignment: center;
+        Text { text: root.glyph; color: #92c7f9; font-family: "Segoe MDL2 Assets"; font-size: 11px; vertical-alignment: center; }
+        Text { text: root.label; color: #f3f4f6; font-size: 11px; overflow: elide; vertical-alignment: center; }
+    }
+    hit := TouchArea {
+        changed has-hover => { root.hover(self.has-hover); }
+        clicked => { root.toggle(); }
+    }
+}
+
+export component Card inherits Window {
+    title: "Sightline chat"; no-frame: true; always-on-top: true; background: transparent;
+    default-font-family: "Segoe UI";
+    in property <length> wide: 390px;
+    in property <length> tall: 480px;
+    width: wide; height: tall;
+    in property <string> heading;
+    in property <[Row]> rows;
+    in-out property <string> transcript;
+    in property <bool> chat;
+    in property <bool> stats: true;
+    in property <string> confirmation;
+    in property <float> progress: -1;
+    in property <int> selected: -1;
+    in property <string> rate;
+    in property <string> tokens;
+    in property <string> context;
+    callback choose(int);
+    callback hover(int, bool);
+    callback toggle(int);
+    callback action(string);
+    callback resize-by(float);
+    public function reset-scroll() { view.viewport-y = 0px; }
+    public function append(text: string) {
+        if view.viewport-y + view.viewport-height <= view.height + 6px {
+            root.transcript = text;
+            view.viewport-y = min(0px,view.height - view.viewport-height);
+        } else { root.transcript = text; }
+    }
+    Rectangle {
+        border-radius: 14px; background: #585858;
+        TouchArea { clicked => { root.action("dismiss"); } }
+        Text { x: 16px; y: 0; height: 40px; width: parent.width - 56px; text: root.heading; color: white; font-size: 15px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+        Icon { x: parent.width - 36px; y: 6px; glyph: "\u{e711}"; description: "Back"; pressed => { root.action("back"); } }
+        view := Flickable {
+            x: 9px; y: 40px; width: parent.width - 18px;
+            height: footer.y - 44px - (root.confirmation != "" ? 130px : 0px) - (root.progress >= 0 ? 14px : 0px);
+            viewport-width: self.width;
+            viewport-height: root.chat ? max(self.height, log.preferred-height + 14px) : max(self.height,root.rows.length * 32px);
+            clip: true;
+            log := TextInput {
+                x: 7px; y: 4px; width: view.width - 18px; height: self.preferred-height;
+                visible: root.chat; read-only: true; text: root.transcript;
+                single-line: false; wrap: word-wrap; color: #f3f4f6; font-size: 14px;
+                vertical-alignment: top; selection-background-color: #386690;
+            }
+            for row[i] in root.rows: Rectangle {
+                visible: !root.chat; y: i * 32px; x: 0; width: view.width; height: 32px;
+                border-radius: 9px; background: select.has-hover ? #6a6a6a : transparent;
+                Text { x: 8px; width: parent.width - detail.width - 40px; text: row.label; color: #ffffff; font-size: 13px; overflow: elide; vertical-alignment: center; }
+                detail := Text { x: parent.width - self.width - 28px; width: min(100px,self.preferred-width);
+                    text: row.detail; color: #d4d6dc; font-size: 12px; overflow: elide; vertical-alignment: center; }
+                select := TouchArea { width: parent.width - (row.info != "" ? 26px : 0px); clicked => { root.choose(i); } }
+                if row.info != "": Text { x: parent.width - 24px; text: "ⓘ"; color: #92c7f9; font-size: 15px; vertical-alignment: center;
+                    TouchArea { changed has-hover => { root.hover(i + 3,self.has-hover); } clicked => { root.toggle(i + 3); } }
+                }
+            }
+        }
+        if root.progress >= 0: Rectangle {
+            x: 16px; y: view.y + view.height; height: 6px; width: parent.width - 32px;
+            border-radius: 3px; background: #404044;
+            Rectangle { width: parent.width * root.progress; background: #92c7f9; border-radius: 3px; }
+        }
+        if root.confirmation != "": Rectangle {
+            x: 10px; y: footer.y - 130px; height: 124px; width: parent.width - 20px;
+            border-radius: 12px; background: #242426;
+            Flickable {
+                x: 10px; y: 6px; width: parent.width - 20px; height: 76px;
+                viewport-width: self.width; viewport-height: max(self.height,prompt.preferred-height);
+                prompt := Text { width: parent.width; text: root.confirmation; color: #f3f4f6; wrap: word-wrap; font-size: 13px; }
+            }
+            HorizontalLayout {
+                x: 10px; y: 88px; height: 24px; spacing: 8px;
+                Pill { width: 100px; label: "Decline"; toggle => { root.action("deny"); } }
+                Pill { width: 100px; label: "Allow"; selected: true; toggle => { root.action("allow"); } }
+            }
+        }
+        footer := Rectangle {
+            height: root.stats ? 40px : 6px; y: parent.height - self.height; visible: root.stats;
+            Rectangle { height: 1px; y: 0; background: #ffffff14; }
+            HorizontalLayout {
+                padding-left: 9px; padding-right: 9px; spacing: 5px; y: 8px; height: 24px;
+                Pill { horizontal-stretch: 5; glyph: "\u{e9d9}"; label: root.rate; selected: root.selected == 0; hover(h) => { root.hover(0,h); } toggle => { root.toggle(0); } }
+                Pill { horizontal-stretch: 4; glyph: "\u{e8fd}"; label: root.tokens; selected: root.selected == 1; hover(h) => { root.hover(1,h); } toggle => { root.toggle(1); } }
+                Pill { horizontal-stretch: 2; glyph: "\u{ecca}"; label: root.context; selected: root.selected == 2; hover(h) => { root.hover(2,h); } toggle => { root.toggle(2); } }
+            }
+        }
+        TouchArea { x: parent.width - 6px; width: 6px; mouse-cursor: ew-resize;
+            moved => { if self.pressed { root.resize-by((self.mouse-x - self.pressed-x)/1px); } } }
+    }
+}
+
+export component Popover inherits Window {
+    no-frame: true; always-on-top: true; background: transparent;
+    default-font-family: "Segoe UI";
+    width: 278px; height: 166px;
+    in property <string> title-text;
+    in property <[Metric]> items;
+    in property <bool> segmented;
+    in property <float> system-ratio;
+    in property <float> screen-ratio;
+    in property <float> chat-ratio;
+    callback hover(bool);
+    Rectangle {
+        background: #242426; border-radius: 12px; border-color: #404044; border-width: 1px;
+        Text { x: 12px; width: parent.width - 24px; y: 6px; height: 26px; text: root.title-text; color: white; font-size: 13px; font-weight: 700; vertical-alignment: center; overflow: elide; }
+        Rectangle { x: 12px; width: parent.width - 24px; y: 34px; height: 1px; background: #36363a; }
+        if root.segmented: Rectangle {
+            x: 12px; y: 43px; width: parent.width - 24px; height: 6px; border-radius: 3px; background: #404044; clip: true;
+            HorizontalLayout {
+                Rectangle { width: parent.width * root.system-ratio; background: #9ca3af; }
+                Rectangle { width: parent.width * root.screen-ratio; background: #a78bfa; }
+                Rectangle { width: parent.width * root.chat-ratio; background: #3b82f6; }
+                Rectangle { }
+            }
+        }
+        Flickable {
+            x: 12px; y: root.segmented ? 56px : 41px; height: parent.height - self.y - 9px;
+            width: parent.width - 24px; viewport-width: self.width;
+            viewport-height: max(self.height, list.preferred-height);
+            list := VerticalLayout {
+                width: 254px; height: self.preferred-height; spacing: 5px;
+                for entry in root.items: HorizontalLayout {
+                    min-height: 23px; spacing: 5px;
+                    if root.segmented: Rectangle { width: 8px; height: 8px; border-radius: 4px; background: entry.tint; }
+                    Text { text: entry.label; color: entry.tint; font-size: 12px; max-width: 168px; wrap: word-wrap; vertical-alignment: center; }
+                    Text { text: entry.value; color: #f3f4f6; font-size: 12px; wrap: word-wrap; horizontal-alignment: right; vertical-alignment: center; }
+                }
+            }
+        }
+        TouchArea { changed has-hover => { root.hover(self.has-hover); } }
+    }
+}
