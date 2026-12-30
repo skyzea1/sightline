@@ -334,7 +334,14 @@ def list_models(provider: str) -> list[Offer]:
         name = str(m.get("id", "")).removeprefix("models/")
         if not name or _NOT_CHAT.search(name.lower()) and provider != "custom":
             continue
-        offer = Offer(name, str(m.get("display_name") or m.get("name") or name).split(": ", 1)[-1], created=m.get("created") or 0)
+        raw_title = str(m.get("display_name") or m.get("name") or name).split(": ", 1)[-1]
+        fw = re.match(r"^accounts/([^/]+)/(models|routers)/(.+)$", raw_title)
+        if fw:
+            acct, kind, slug = fw.groups()
+            raw_title = f"{slug} (router)" if kind == "routers" else slug
+        offer = Offer(name, raw_title, created=m.get("created") or 0)
+        if provider == "fireworks" and m.get("supports_image_input") is False:
+            offer.vision = False
         if provider == "openrouter":
             kinds, price, think = m.get("architecture") or {}, m.get("pricing") or {}, m.get("reasoning") or {}
             if "text" not in (kinds.get("output_modalities") or ["text"]):

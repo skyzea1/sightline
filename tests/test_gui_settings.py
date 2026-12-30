@@ -26,3 +26,19 @@ def test_bundle_assets_exist():
     assert (models.BUNDLE / "zerodive" / "zerodive.ico").exists()
     assert len(list((models.BUNDLE / "skills").glob("*.game.json"))) >= 10
     assert look.GEAR in look._APPLE
+
+
+def test_fireworks_model_names(monkeypatch):
+    rows = [
+        {"id": "accounts/fireworks/models/deepseek-v4p1-fast", "supports_image_input": False},
+        {"id": "accounts/fireworks/routers/deepseek-v4p1-turbo", "supports_image_input": True},
+        {"id": "accounts/fireworks/models/glm-5p4"},
+    ]
+    monkeypatch.setattr(models, "_rows", lambda provider, params=None: rows)
+    offers = models.list_models("fireworks")
+    by_id = {o.id: o for o in offers}
+    assert by_id["accounts/fireworks/models/deepseek-v4p1-fast"].title == "deepseek-v4p1-fast"
+    assert by_id["accounts/fireworks/models/deepseek-v4p1-fast"].vision is False
+    assert by_id["accounts/fireworks/routers/deepseek-v4p1-turbo"].title == "deepseek-v4p1-turbo (router)"
+    assert by_id["accounts/fireworks/routers/deepseek-v4p1-turbo"].vision is True
+    assert by_id["accounts/fireworks/models/glm-5p4"].title == "glm-5p4"

@@ -176,10 +176,13 @@ class Panel:
             text = text[:-1]
         return text.rstrip() + "\u2026"
 
-    def _press(self, c: tk.Canvas, tag: str, action, normal=None, words: str = "") -> None:
+    def _press(self, c: tk.Canvas, tag: str, action, normal=None, words: str = "", tip: str = "") -> None:
         """Lights up under the mouse, and does something on a click. `normal` is what lights up: (item, its image, the bright one)."""
         def look(inside: bool):
             c.configure(cursor="hand2" if inside else "")
+            if tip:
+                self.app.hint = tip if inside else ""
+                self.app._show_status()
             if normal:
                 c.itemconfigure(normal[0], image=normal[2 if inside else 1], state="normal")
         def light(on: bool):
@@ -190,7 +193,7 @@ class Panel:
         c.tag_bind(tag, "<Leave>", lambda _e: look(False))
         c.tag_bind(tag, "<ButtonRelease-1>", lambda _e: (c.configure(cursor=""), action()))
 
-    def _row(self, c: tk.Canvas, y: int, tag: str, title: str, action, value: str = "", under: str = "", mark: str = "", on: str = BG) -> int:
+    def _row(self, c: tk.Canvas, y: int, tag: str, title: str, action, value: str = "", under: str = "", mark: str = "", on: str = BG, tip: str = "") -> int:
         """A line to click: what it is on the left, its value or a sign on the right, and maybe a smaller line under it."""
         px, h = self.px, self.px(46 if under else 34)
         look = lambda colour: self._on(self.wide - px(8), h, px(9), colour, on)
@@ -207,7 +210,7 @@ class Panel:
         c.create_text(px(14), y + (px(15) if under else h / 2), anchor="w", text=self._short(title, room), fill=INK, font=self.fonts["text"], tags=tag)
         if under:
             c.create_text(px(14), y + px(32), anchor="w", text=self._short(under, room, "small"), fill=FAINT, font=self.fonts["small"], tags=tag)
-        self._press(c, tag, action, (plate, look(on), look(OVER)), ", ".join(x for x in ("Transcription model" if tag == "ears-model" else title, value, under, "chosen" if mark == TICK else "") if x))
+        self._press(c, tag, action, (plate, look(on), look(OVER)), ", ".join(x for x in ("Transcription model" if tag == "ears-model" else title, value, under, "chosen" if mark == TICK else "") if x), tip=tip)
         return y + h
 
     def _on(self, w, h, radius, colour, ground):
@@ -586,8 +589,11 @@ class Panel:
         found.sort(key=lambda o: f"{self.provider}:{o.id}" != now)
         for n, o in enumerate(found):
             under = o.price if self.ears else " \u00b7 ".join(x for x in (o.price and (o.price if o.price == "Free" else o.price + " per million tokens"), "" if o.vision else "no pictures") if x)
-            y = self._row(c, y, f"m-{n}", o.title, lambda o=o: self.choose(o), under=under or (o.id if o.id != o.title else ""),
-                          mark=TICK if f"{self.provider}:{o.id}" == now else "")
+            sub = under
+            if not sub and o.id != o.title:
+                sub = "" if o.id.startswith("accounts/") else o.id
+            y = self._row(c, y, f"m-{n}", o.title, lambda o=o: self.choose(o), under=sub,
+                          mark=TICK if f"{self.provider}:{o.id}" == now else "", tip=o.title)
         if self.provider == "openrouter" and len(self.offers.get((self.ears, self.provider), [])) == 1:
             item = c.create_text(self.px(14), y + self.px(6), anchor="nw", width=self.wide - self.px(28), font=self.fonts["small"], fill=FAINT,
                                  text="Your OpenRouter key allows only this one. To see more, change what the key may use on openrouter.ai, or add another key at the top right.")
