@@ -227,7 +227,7 @@ class App:
         self.text = tk.Text(self.card, bg=BG, fg=INK, relief="flat", font=font(px(14)), wrap="word", state="disabled",
                             highlightthickness=0, bd=0, padx=px(8), pady=px(3), spacing3=px(4), cursor="hand2", height=1, takefocus=0)
         self.text.pack(side="top", fill="both", expand=True)
-        self.show_stats = CONFIG.get("ZERODIVE_SHOW_STATS", "1") != "0"
+        self.show_stats = models.CONFIG.get("ZERODIVE_SHOW_STATS", "1") != "0"
         self.stats = self._fresh_stats()
         self.stats_high = px(24)
         self.stats_bar = tk.Canvas(self.card, bg="#262626", height=self.stats_high, highlightthickness=0, bd=0)

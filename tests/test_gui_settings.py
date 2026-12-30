@@ -192,3 +192,179 @@ def test_deepgram_stt_and_tts(monkeypatch):
     assert voice.services("deepgram:nova-3")["careful"].provider == "deepgram"
     assert voice.cloud_tts_provider("dg:aura-2-thalia-en") == "deepgram"
     assert voice.voice_title("dg:aura-2-thalia-en") == "Thalia"
+
+
+def test_no_undefined_globals_in_core_modules():
+    import ast
+    import builtins
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "zerodive"
+    for fname in ("models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
+        src_text = (root / fname).read_text(encoding="utf-8")
+        tree = ast.parse(src_text, fname)
+        mod = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__", "__spec__"}
+
+        def collect_defs(stmts):
+            s = set()
+            for n in stmts:
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    s.add(n.name)
+                elif isinstance(n, ast.Import):
+                    for a in n.names:
+                        s.add(a.asname or a.name.split(".")[0])
+                elif isinstance(n, ast.ImportFrom):
+                    for a in n.names:
+                        s.add(a.asname or a.name)
+                elif isinstance(n, ast.Assign):
+                    for t in n.targets:
+                        for x in ast.walk(t):
+                            if isinstance(x, ast.Name):
+                                s.add(x.id)
+                elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+                    s.add(n.target.id)
+                elif isinstance(n, ast.Try):
+                    for h in n.handlers:
+                        if h.name:
+                            s.add(h.name)
+                    s |= collect_defs(n.body + n.orelse + n.finalbody + [x for h in n.handlers for x in h.body])
+                elif isinstance(n, (ast.If, ast.While)):
+                    s |= collect_defs(n.body + n.orelse)
+            return s
+
+        mod |= collect_defs(tree.body)
+        undef = []
+
+        def walk_scope(node, visible):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                loc = set(visible)
+                for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    loc.add(a.arg)
+                if node.args.vararg:
+                    loc.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    loc.add(node.args.kwarg.arg)
+
+                def bind(n):
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n is not node:
+                        loc.add(n.name)
+                        return
+                    if isinstance(n, ast.Import):
+                        for a in n.names:
+                            loc.add(a.asname or a.name.split(".")[0])
+                    elif isinstance(n, ast.ImportFrom):
+                        for a in n.names:
+                            loc.add(a.asname or a.name)
+                    elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
+                        loc.add(n.id)
+                    elif isinstance(n, ast.ExceptHandler) and n.name:
+                        loc.add(n.name)
+                    elif isinstance(n, ast.NamedExpr):
+                        loc.add(n.target.id)
+                    for c in ast.iter_child_nodes(n):
+                        bind(c)
+
+                bind(node)
+                for a in node.args.defaults + [x for x in node.args.kw_defaults if x]:
+                    walk_scope(a, visible)
+                for d in node.decorator_list:
+                    walk_scope(d, visible)
+                for st in node.body:
+                    walk_scope(st, loc)
+                return
+            if isinstance(node, ast.Lambda):
+                loc = set(visible)
+                for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                    loc.add(a.arg)
+                if node.args.vararg:
+                    loc.add(node.args.vararg.arg)
+                if node.args.kwarg:
+                    loc.add(node.args.kwarg.arg)
+                for a in node.args.defaults + [x for x in node.args.kw_defaults if x]:
+                    walk_scope(a, visible)
+                walk_scope(node.body, loc)
+                return
+            if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                loc = set(visible)
+                for g in node.generators:
+                    walk_scope(g.iter, loc)
+                    for x in ast.walk(g.target):
+                        if isinstance(x, ast.Name):
+                            loc.add(x.id)
+                    for cond in g.ifs:
+                        walk_scope(cond, loc)
+                if isinstance(node, ast.DictComp):
+                    walk_scope(node.key, loc)
+                    walk_scope(node.value, loc)
+                else:
+                    walk_scope(node.elt, loc)
+                return
+            if isinstance(node, ast.ClassDef):
+                for b in node.bases:
+                    walk_scope(b, visible)
+                for st in node.body:
+                    walk_scope(st, visible)
+                return
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.id not in visible:
+                    undef.append(f"{fname}:{node.lineno}: {node.id}")
+                return
+            for c in ast.iter_child_nodes(node):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and c is node.returns:
+                    continue
+                if isinstance(node, ast.arg) and c is node.annotation:
+                    continue
+                if isinstance(node, ast.AnnAssign) and c is node.annotation:
+                    continue
+                walk_scope(c, visible)
+
+        for st in tree.body:
+            walk_scope(st, mod)
+        assert not undef, f"Undefined names found: {undef}"
+
+
+def test_updater_versioned_portable_asset(tmp_path, monkeypatch):
+    import hashlib
+    from zerodive import updater
+
+    class _FakeResp:
+        def __init__(self, json_data=None, text="", data=b""):
+            self._json = json_data
+            self.text = text
+            self._data = data
+            self.status_code = 200
+            self.headers = {"content-length": str(len(data))}
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._json
+
+        def iter_bytes(self, chunk_size=1024):
+            yield self._data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+    payload = b"MZ-PORTABLE-TEST"
+    good_sha = hashlib.sha256(payload).hexdigest()
+    rel_json = {
+        "tag_name": "v1.0.8",
+        "html_url": "https://github.com/skyzea1/zero-dive/releases/tag/v1.0.8",
+        "body": "Notes",
+        "assets": [
+            {"name": "ZeroDive-v1.0.8-Setup.exe", "size": 999, "browser_download_url": "https://github.com/skyzea1/zero-dive/releases/download/v1.0.8/ZeroDive-v1.0.8-Setup.exe"},
+            {"name": "ZeroDive-v1.0.8-Portable.exe", "size": len(payload), "browser_download_url": "https://github.com/skyzea1/zero-dive/releases/download/v1.0.8/ZeroDive-v1.0.8-Portable.exe"},
+            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/skyzea1/zero-dive/releases/download/v1.0.8/SHA256SUMS.txt"},
+        ],
+    }
+    monkeypatch.setattr(updater.httpx, "get", lambda url, **k: _FakeResp(json_data=rel_json) if "api.github.com" in url else _FakeResp(text=f"{good_sha}  ZeroDive-v1.0.8-Portable.exe\n"))
+    monkeypatch.setattr(updater.httpx, "stream", lambda *a, **k: _FakeResp(data=payload))
+    info = updater.check()
+    assert info.exe_name == "ZeroDive-v1.0.8-Portable.exe"
+    staged = updater.download_and_verify(info, tmp_path / "ZeroDive.exe")
+    assert staged.read_bytes() == payload

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.0.8)"
         required: true
-        default: "v1.0.0"
+        default: "v1.0.8"
   push:
     tags:
       - "v*"
@@ -47,12 +47,14 @@ jobs:
         run: |
           python -m pytest -q tests/test_gui_settings.py tests/test_models.py tests/test_chat.py tests/test_permission.py
 
-      - name: Build standalone ZeroDive.exe
+      - name: Build standalone Portable EXE
         shell: pwsh
         run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $portableName = "ZeroDive-$tag-Portable"
           python -m PyInstaller --noconfirm --clean `
             --onefile --windowed `
-            --name ZeroDive `
+            --name "$portableName" `
             --icon zerodive/zerodive.ico `
             --add-data "zerodive/silero_vad_v6.onnx;zerodive" `
             --add-data "zerodive/zerodive.ico;zerodive" `
@@ -69,19 +71,50 @@ jobs:
             --hidden-import websockets `
             launcher/standalone_entry.py
 
-      - name: Smoke-test frozen ZeroDive.exe
+      - name: Smoke-test frozen Portable EXE
         shell: pwsh
         run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $portableExe = ".\dist\ZeroDive-$tag-Portable.exe"
           $out = "$env:TEMP\zerodive_selftest.txt"
           if (Test-Path $out) { Remove-Item $out }
-          $proc = Start-Process -FilePath ".\dist\ZeroDive.exe" -ArgumentList "--self-test", $out -Wait -PassThru
-          if ($proc.ExitCode -ne 0) { throw "ZeroDive.exe --self-test exited with $($proc.ExitCode)" }
+          $proc = Start-Process -FilePath $portableExe -ArgumentList "--self-test", $out -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "$portableExe --self-test exited with $($proc.ExitCode)" }
           if (-not (Test-Path $out)) { throw "Self-test output file missing!" }
           Get-Content $out
-          $hash = (Get-FileHash -Algorithm SHA256 ".\dist\ZeroDive.exe").Hash.ToLower()
-          "$hash  ZeroDive.exe" | Out-File -Encoding ascii ".\dist\SHA256SUMS.txt"
+          Get-Item $portableExe | Select-Object Name, Length
+
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag.TrimStart("v")
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $cand = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $cand) { $iscc = $cand }
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          $portableRel = "..\dist\ZeroDive-$tag-Portable.exe"
+          & $iscc "/DAppVersion=$ver" "/DAppTag=$tag" "/DSourceExe=$portableRel" "installer\ZeroDive.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          $setupExe = ".\dist\ZeroDive-$tag-Setup.exe"
+          if (-not (Test-Path $setupExe)) { throw "Installer not created: $setupExe" }
+          Get-Item $setupExe | Select-Object Name, Length
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $portable = "ZeroDive-$tag-Portable.exe"
+          $setup = "ZeroDive-$tag-Setup.exe"
+          $h1 = (Get-FileHash -Algorithm SHA256 ".\dist\$portable").Hash.ToLower()
+          $h2 = (Get-FileHash -Algorithm SHA256 ".\dist\$setup").Hash.ToLower()
+          @("$h1  $portable", "$h2  $setup") | Out-File -Encoding ascii ".\dist\SHA256SUMS.txt"
           Get-Content ".\dist\SHA256SUMS.txt"
-          Get-Item ".\dist\ZeroDive.exe" | Select-Object Name, Length
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -89,6 +122,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $portable = "dist/ZeroDive-$tag-Portable.exe"
+          $setup = "dist/ZeroDive-$tag-Setup.exe"
           $prev = (git tag --sort=-v:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
           $commits = if ($prev) {
             git log "$prev..HEAD" --pretty=format:"- %s (%h)"
@@ -97,11 +132,11 @@ jobs:
           }
           $changelog = if ($commits) { ($commits -join "`n") } else { "- Maintenance build" }
           $compare = if ($prev) { "`n`n**Full Changelog:** https://github.com/${{ github.repository }}/compare/$prev...$tag" } else { "" }
-          $notes = "## What's Changed in $tag`n`n$changelog$compare`n`n---`n*Standalone Windows app - no Python required. Settings are stored in ``%LOCALAPPDATA%\ZeroDive``.*"
+          $notes = "## What's Changed in $tag`n`n$changelog$compare`n`n### Downloads`n- **Installer:** ``ZeroDive-$tag-Setup.exe`` — installs per-user into ``%LOCALAPPDATA%\Programs\ZeroDive`` (no Admin required, Start Menu shortcut, clean uninstaller, supports in-app updates).`n- **Portable:** ``ZeroDive-$tag-Portable.exe`` — single-file standalone app, run anywhere with no installation.`n- **Checksums:** ``SHA256SUMS.txt`` — SHA-256 verification for both files.`n`n---`n*No Python required. User settings and API keys are stored in ``%LOCALAPPDATA%\ZeroDive``.*"
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release edit $tag --notes $notes
-            gh release upload $tag dist/ZeroDive.exe dist/SHA256SUMS.txt --clobber
+            gh release upload $tag $setup $portable dist/SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag dist/ZeroDive.exe dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Standalone)" --notes $notes
+            gh release create $tag $setup $portable dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Installer & Portable)" --notes $notes
           }

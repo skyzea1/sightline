@@ -25,6 +25,7 @@ class ReleaseInfo:
     size: int
     page_url: str
     notes: str = ""
+    exe_name: str = "ZeroDive.exe"
 
 
 def parse_version(tag: str) -> tuple[int, ...]:
@@ -69,18 +70,26 @@ def check(repo: str = REPO) -> ReleaseInfo:
     tag = str(data.get("tag_name") or "").strip()
     page_url = str(data.get("html_url") or f"https://github.com/{repo}/releases")
     notes = str(data.get("body") or "").strip()
-    exe_url = sums_url = ""
+    exe_url = exe_name = sums_url = ""
     size = 0
+    fallback_exe = ("", "", 0)
     for asset in data.get("assets") or []:
         name = str(asset.get("name") or "")
+        low = name.lower()
         url = str(asset.get("browser_download_url") or "")
-        if name.lower() == "zerodive.exe" and _valid_release_url(url, repo):
-            exe_url, size = url, int(asset.get("size") or 0)
-        elif name.lower() == "sha256sums.txt" and _valid_release_url(url, repo):
+        if not _valid_release_url(url, repo):
+            continue
+        if low == "sha256sums.txt":
             sums_url = url
+        elif low.startswith("zerodive") and low.endswith("-portable.exe"):
+            exe_url, exe_name, size = url, name, int(asset.get("size") or 0)
+        elif low == "zerodive.exe":
+            fallback_exe = (url, name, int(asset.get("size") or 0))
+    if not exe_url and fallback_exe[0]:
+        exe_url, exe_name, size = fallback_exe
     if not tag or not exe_url:
-        raise RuntimeError("Latest release does not contain ZeroDive.exe.")
-    return ReleaseInfo(tag, exe_url, sums_url, size, page_url, notes)
+        raise RuntimeError("Latest release does not contain a portable ZeroDive executable.")
+    return ReleaseInfo(tag, exe_url, sums_url, size, page_url, notes, exe_name)
 
 
 def download_and_verify(info: ReleaseInfo, target_exe: Path, progress=None, repo: str = REPO) -> Path:
@@ -94,9 +103,9 @@ def download_and_verify(info: ReleaseInfo, target_exe: Path, progress=None, repo
         progress("Fetching checksums\u2026")
     sums_resp = httpx.get(info.sums_url, headers={"User-Agent": "ZeroDive-Updater"}, timeout=20, follow_redirects=True)
     sums_resp.raise_for_status()
-    expected = parse_sha256sums(sums_resp.text, "ZeroDive.exe")
+    expected = parse_sha256sums(sums_resp.text, info.exe_name) or parse_sha256sums(sums_resp.text, "ZeroDive.exe")
     if not expected:
-        raise ValueError("Could not find ZeroDive.exe hash in SHA256SUMS.txt.")
+        raise ValueError(f"Could not find {info.exe_name} hash in SHA256SUMS.txt.")
 
     staged = target_exe.with_name(target_exe.name + ".new")
     try:
