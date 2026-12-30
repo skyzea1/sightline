@@ -103,7 +103,7 @@ fn background_messages_use_private_window()->Result<()>{
         input::post_type(target,"a🌊",Some(p))?;
         let mut msg=MSG::default();
         let mut got=vec![];
-        while PeekMessageW(&mut msg,Some(h),0,0,PM_REMOVE).as_bool(){got.push(msg.message);}
+        for _ in 0..100 { if !PeekMessageW(&mut msg,Some(h),0,0,PM_REMOVE).as_bool(){break} got.push(msg.message);if msg.message==WM_PAINT {DispatchMessageW(&msg);} }
         let after=GetForegroundWindow();
         DestroyWindow(h)?;
         for m in [WM_MOUSEMOVE,WM_LBUTTONDOWN,WM_LBUTTONUP,WM_VSCROLL,WM_MOUSEWHEEL,WM_KEYDOWN,WM_KEYUP,WM_CHAR,WM_UNICHAR]{

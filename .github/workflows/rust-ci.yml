@@ -21,22 +21,33 @@ jobs:
         run: |
           rustup default stable-x86_64-pc-windows-msvc
           rustup component add clippy rustfmt
-      - uses: actions/cache@v5
+      - uses: actions/cache/restore@v5
+        id: build-cache
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: rust-windows-x64-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
-          restore-keys: rust-windows-x64-
+          key: rust-windows-x64-nodebug-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          restore-keys: rust-windows-x64-nodebug-
       - name: Review formatting and lockfile changes
         run: |
           cargo fetch --target x86_64-pc-windows-msvc
           cargo fmt --all
           python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines(); [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith(('.rs','.lock'))]"
       - run: cargo test --workspace
+        timeout-minutes: 25
       - if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
 
   python:
     runs-on: windows-latest
