@@ -1343,20 +1343,25 @@ def test_v208_nonetype_resilience_bg_press_shift_esc_and_occlusion(monkeypatch):
     assert res_chord.status == "fail" and "background_key_chord_unavailable" in res_chord.note
 
     # 3. Unfocused plain Esc does NOT stop Sightline; Shift+Esc DOES stop Sightline
-    h = hands.Hands()
-    h.arm()
+    import time
     monkeypatch.setattr(hands.desktop, "foreground", lambda: 9999)
     monkeypatch.setattr(hands.desktop, "pid_of", lambda _h: 777)  # not in OWN_PIDS
     monkeypatch.setattr(hands.keys, "esc_down", lambda: True)
     monkeypatch.setattr(hands.keys, "shift_down", lambda: False)
-    h.check()  # must NOT raise Stopped!
-
-    monkeypatch.setattr(hands.keys, "shift_down", lambda: True)
+    h = hands.Hands()
+    h.arm()
     try:
-        h.check()
-        raise AssertionError("Expected Shift+Esc to raise Stopped")
-    except hands.Stopped as e:
-        assert "Shift+Esc" in str(e)
+        time.sleep(0.06)
+        h.check()  # must NOT raise Stopped!
+        monkeypatch.setattr(hands.keys, "shift_down", lambda: True)
+        time.sleep(0.08)
+        try:
+            h.check()
+            raise AssertionError("Expected Shift+Esc to raise Stopped")
+        except hands.Stopped as e:
+            assert "Shift+Esc" in str(e)
+    finally:
+        h.disarm()
 
     # 4. Z-order occlusion helper returns True when another window is on top
     monkeypatch.setattr(bg_win, "root_window_at", lambda x, y: 9999)
