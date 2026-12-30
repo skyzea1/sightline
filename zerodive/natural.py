@@ -274,9 +274,11 @@ class Kokoro:
         with self._one:
             self._net = None
             self._styles = None
-            self._tokens.clear()
-            self._words.clear()
-            self._made.clear()
+            self._tokens = {}
+            if hasattr(self, "_words"):
+                self._words.clear()
+            if hasattr(self, "_made"):
+                self._made.clear()
             self.ready = False
         gc.collect()
 
