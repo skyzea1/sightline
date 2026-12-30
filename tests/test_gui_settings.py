@@ -1251,6 +1251,7 @@ def test_v207_bg_scroll_drag_open_wait_and_glow(monkeypatch):
 
     r = runner.Runner(_FakeEyes(), _FakeHands(), overlay=_FakeOverlay())
     r.pinned_hwnd = 5555
+    r.seen = scene
     assert 5555 in glow_calls
 
     # 3. scroll top runs in background even when another window (9999) is in front
