@@ -340,8 +340,11 @@ def list_models(provider: str) -> list[Offer]:
             acct, kind, slug = fw.groups()
             raw_title = f"{slug} (router)" if kind == "routers" else slug
         offer = Offer(name, raw_title, created=m.get("created") or 0)
-        if provider == "fireworks" and m.get("supports_image_input") is False:
-            offer.vision = False
+        if provider == "fireworks":
+            if m.get("supports_image_input") is False:
+                offer.vision = False
+            if m.get("supports_thinking") is False or m.get("reasoning") is False:
+                offer.levels = []
         if provider == "openrouter":
             kinds, price, think = m.get("architecture") or {}, m.get("pricing") or {}, m.get("reasoning") or {}
             if "text" not in (kinds.get("output_modalities") or ["text"]):

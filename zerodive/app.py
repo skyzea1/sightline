@@ -164,11 +164,14 @@ class App:
             r.overrideredirect(True)
         u = self.unit = 1.0 if MAC else r.winfo_fpixels("1i") / 96
         px = lambda n: round(n * u)
-        self.wide, self.high, self.card_wide, self.card_high = px(300), px(36), px(330), 0
+        saved_wide = self.settings.get("card_wide")
+        card_dp = max(330, min(680, int(saved_wide))) if isinstance(saved_wide, (int, float)) else 330
+        self.min_card_wide, self.max_card_wide = px(330), px(680)
+        self.wide, self.high, self.card_wide, self.card_high = px(300), px(36), px(card_dp), 0
         # The round shapes and their shadow are painted in a window of their own; the parts you use lie on top of it.
         self.margin = px(22)
         self.low = self.high                       # with a single line of text
-        self.back = ink.Canvas(0, 0, self.card_wide + 2 * self.margin, self.high + px(8 + 560 + 22 * MOST_LINES) + 2 * self.margin)
+        self.back = ink.Canvas(0, 0, self.max_card_wide + 2 * self.margin, self.high + px(8 + 560 + 22 * MOST_LINES) + 2 * self.margin)
         r.configure(bg=BG)
         r.attributes("-topmost", True)
         self.button_settings = self._icon(r, GEAR, self._menu)
@@ -229,6 +232,18 @@ class App:
         self.text.tag_configure("bad", foreground="#ffb4b4")
         self.text.bind("<ButtonRelease-1>", lambda _e: self.toggle_chat())
         self.panel = Panel(self)                   # what a right-click opens
+        self._resizing = None
+        grip_cursor = "sb_h_double_arrow" if MAC else "size_we"
+        self._grip_l = tk.Frame(self.card, bg=BG, cursor=grip_cursor)
+        self._grip_r = tk.Frame(self.card, bg=BG, cursor=grip_cursor)
+        self._grip_l.place(relx=0.0, rely=0.0, relheight=1.0, width=px(5), anchor="nw")
+        self._grip_r.place(relx=1.0, rely=0.0, relheight=1.0, width=px(5), anchor="ne")
+        for side, grip in ((-1, self._grip_l), (1, self._grip_r)):
+            grip.bind("<ButtonPress-1>", lambda e, s=side: self._resize_start(e, s))
+            grip.bind("<B1-Motion>", self._resize_drag)
+            grip.bind("<ButtonRelease-1>", self._resize_end)
+            grip.bind("<Double-Button-1>", lambda _e: self._set_card_wide(self.min_card_wide, save=True))
+            grip.lift()
         for part in (self.entry, self.status):     # a click types, a drag moves the bar
             part.bind("<Button-1>", self._grab)
             part.bind("<B1-Motion>", self._drag)
@@ -381,8 +396,9 @@ class App:
         self.root.geometry(f"{w - 2 * px(7)}x{h - 2 * px(4)}+{x + px(7)}+{y + px(4)}")
         hole = (x + w - px(6), y + px(3))                     # the middle of the round close button
         self.closer.geometry(f"{px(11)}x{px(11)}+{hole[0] - px(5.5)}+{hole[1] - px(5.5)}")
-        left, top = x + (w - self.card_wide) // 2, y + h + px(8)
         screen = desktop.monitor_rect(x + w // 2, y + h // 2)
+        left = min(max(x + (w - self.card_wide) // 2, screen[0] + px(6)), max(screen[0] + px(6), screen[2] - self.card_wide - px(6)))
+        top = y + h + px(8)
         if self.card_high and top + self.card_high > screen[3] and y - px(8) - self.card_high >= screen[1]:
             top = y - px(8) - self.card_high                  # the bar is low on the screen, so the card goes above it
         self.card_top = top
@@ -433,6 +449,9 @@ class App:
             part.pack_forget()
         part = self.panel.frame if self.panel.shown else self.permit if self.waiting == "confirm" else self.text
         part.pack(side="top", fill="both", expand=True)
+        if hasattr(self, "_grip_l"):
+            self._grip_l.lift()
+            self._grip_r.lift()
 
     def _give_back(self) -> None:
         """The settings close during a task: the keyboard goes back to the program it works in."""
@@ -446,6 +465,35 @@ class App:
             self.show_until = time.perf_counter() + 10
         self._fill()
         self._show_status()
+
+    def _resize_start(self, event, side: int) -> None:
+        self._resizing = (side, event.x_root, self.card_wide)
+
+    def _resize_drag(self, event) -> None:
+        if not self._resizing:
+            return
+        side, x0, w0 = self._resizing
+        delta = (event.x_root - x0) * side * 2
+        self._set_card_wide(w0 + delta, save=False)
+
+    def _resize_end(self, _event=None) -> None:
+        if self._resizing:
+            self._resizing = None
+            self._save(card_wide=round(self.card_wide / self.unit))
+
+    def _set_card_wide(self, width: int, save: bool = False) -> None:
+        clamped = max(self.min_card_wide, min(self.max_card_wide, int(width)))
+        if clamped == self.card_wide:
+            return
+        self.card_wide = clamped
+        inner = self.card_wide - 2 * round(7 * self.unit)
+        self.panel.resize(inner)
+        if not self.panel.shown:
+            self._fit()
+        self._grip_l.lift()
+        self._grip_r.lift()
+        if save:
+            self._save(card_wide=round(self.card_wide / self.unit))
 
     def move_home(self) -> None:
         self._go_home()

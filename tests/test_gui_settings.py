@@ -32,7 +32,7 @@ def test_fireworks_model_names(monkeypatch):
     rows = [
         {"id": "accounts/fireworks/models/deepseek-v4p1-fast", "supports_image_input": False},
         {"id": "accounts/fireworks/routers/deepseek-v4p1-turbo", "supports_image_input": True},
-        {"id": "accounts/fireworks/models/glm-5p4"},
+        {"id": "accounts/fireworks/models/glm-5p4", "supports_thinking": False},
     ]
     monkeypatch.setattr(models, "_rows", lambda provider, params=None: rows)
     offers = models.list_models("fireworks")
@@ -42,6 +42,7 @@ def test_fireworks_model_names(monkeypatch):
     assert by_id["accounts/fireworks/routers/deepseek-v4p1-turbo"].title == "deepseek-v4p1-turbo (router)"
     assert by_id["accounts/fireworks/routers/deepseek-v4p1-turbo"].vision is True
     assert by_id["accounts/fireworks/models/glm-5p4"].title == "glm-5p4"
+    assert by_id["accounts/fireworks/models/glm-5p4"].levels == []
 
 
 def test_updater_version_and_sha(tmp_path, monkeypatch):

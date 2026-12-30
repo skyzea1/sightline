@@ -62,6 +62,46 @@ class Panel:
                       (("text", 14, False), ("bold", 14, True), ("small", 12, False))}
 
     # --- open and close -------------------------------------------------------------------
+    def resize(self, wide: int) -> None:
+        """Reflow the settings card when the user drags its left or right edge."""
+        if wide == self.wide:
+            return
+        self.wide = wide
+        self.head.configure(width=wide)
+        self.body.configure(width=wide)
+        self.art.clear()
+        if not self.shown:
+            return
+        typed = self.field.get() if self.page in ("models", "key", "custom_key") else ""
+        if self.page == "main":
+            self.main()
+        elif self.page == "providers":
+            self.providers(self.ears)
+        elif self.page == "models":
+            self.models(self.provider, self.ears)
+            if typed:
+                self.field.insert(0, typed)
+                self._hint()
+                self._list()
+        elif self.page == "key":
+            self.key(self.provider)
+            if typed:
+                self.field.insert(0, typed)
+                self._hint()
+        elif self.page == "custom_key":
+            self.custom_key()
+            if typed:
+                self.field.insert(0, typed)
+                self._hint()
+        elif self.page == "advanced":
+            self.advanced()
+        elif self.page == "updates":
+            self.updates()
+        elif self.page == "voices":
+            self.voices()
+        elif self.page == "mic":
+            self.mic()
+
     def toggle(self) -> None:
         self.close() if self.shown else self.open()
 
@@ -316,7 +356,10 @@ class Panel:
         waiting = bool(model and model.levels is None)
         note = self.note
         if not note and levels:
-            note = "Used for corrections, multi-step requests and retries."
+            if model and model.provider in ("fireworks", "groq", "ollama", "lmstudio", "custom"):
+                note = f"Generic levels ({TITLES[model.provider]} does not list per-model efforts); ignored if unsupported."
+            else:
+                note = "Used for corrections, multi-step requests and retries."
         elif not note and waiting:
             note = "Looking up its thinking efforts\u2026"
         elif not note and model:
@@ -330,7 +373,7 @@ class Panel:
         y = px(4)
         y = self._row(c, y, "provider", "Provider", self.providers, TITLES[model.provider] if model else "Choose", mark=NEXT, on=PLATE)
         y = self._row(c, y, "model", "Model", lambda: self.models(model.provider) if model else self.providers(),
-                      model.title if model else "None yet", mark=NEXT, on=PLATE)
+                      model.title if model else "None yet", mark=NEXT, on=PLATE, tip=model.title if model else "")
         c.create_text(px(14), y + px(16), anchor="w", text="Thinking effort", fill=INK, font=self.fonts["text"])
         y += px(30)
         if levels:
