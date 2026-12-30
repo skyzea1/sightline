@@ -15,6 +15,7 @@ from typing import Callable
 
 import numpy as np
 
+from . import bg_win
 from .system import MAC, desktop
 
 ROLES = {
@@ -389,6 +390,8 @@ class Screen:
         import mss
         self._mss = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
         self._cam_tried = False
+        self.last_capture_source = "desktop"
+        self.last_bg_status = ""
 
     def _ensure_cam(self) -> None:
         if self._cam_tried:
@@ -474,10 +477,25 @@ class Screen:
     def thumb(self, rect: desktop.Rect) -> np.ndarray:
         return self.crop(rect)[0][::3, ::3].astype(np.int16)
 
+    def window_crop(self, hwnd: int, rect: desktop.Rect) -> tuple[np.ndarray, desktop.Rect]:
+        """Capture a pinned background HWND directly via PrintWindow(PW_RENDERFULLCONTENT) when covered."""
+        self.last_bg_status = ""
+        if hwnd and not MAC:
+            img, win_rect, status = bg_win.capture_window(hwnd)
+            self.last_bg_status = status
+            if img is not None and win_rect:
+                self.count += 1
+                self.captured = time.perf_counter()
+                self.last_capture_source = status
+                return img, win_rect
+        self.last_capture_source = "desktop"
+        return self.crop(rect, fresh=True)
+
     def jpeg(self, rect: desktop.Rect, max_edge: int = 1280, quality: int = 80, ring: tuple[int, int] | None = None,
-             *, include: Callable[[desktop.Rect, np.ndarray], bool] | None = None) -> tuple[str, tuple[int, int], desktop.Rect]:
-        """Check fresh, masked pixels before resizing. A rejected frame has no JPEG or model coordinates."""
-        img, actual = self.crop(rect, fresh=True)
+             *, include: Callable[[desktop.Rect, np.ndarray], bool] | None = None, hwnd: int = 0) -> tuple[str, tuple[int, int], desktop.Rect]:
+        """Check fresh, masked pixels before resizing. Uses PrintWindow for background pinned HWNDs."""
+        use_bg = bool(hwnd and not MAC and desktop.foreground() != hwnd)
+        img, actual = self.window_crop(hwnd, rect) if use_bg else self.crop(rect, fresh=True)
         if include is not None and not include(actual, img):
             self.pointer = self.shown = None
             return "", (0, 0), actual

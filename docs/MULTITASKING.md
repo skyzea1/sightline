@@ -1,27 +1,30 @@
-# Background Multitasking, Cursorless UIA & Virtual Ghost Cursor
+# Background Multitasking: True 2-Cursor Architecture & Per-Window Vision
 
-Sightline is designed so you can **keep working in another app or browser tab** while the agent finishes multi-step tasks (form filling, navigation, clicking buttons) in the background.
+Sightline (`v2.0.4+`) uses a **3-tier background execution pipeline** paired with **Per-Window Background Vision (`PrintWindow`)** so it can see, read, click, scroll, and type inside a pinned background window even while another application is covering it—without stealing your physical mouse or keyboard.
 
-## 1. Cursor Modes (`Settings → Advanced & API settings → Mouse cursor`)
+## 1. Mouse Cursor Modes (`Settings → Advanced & API settings → Mouse cursor`)
 
 | Mode | Behavior |
 |---|---|
-| **Keep mine (UIA + snap)** *(default)* | Uses Windows UI Automation (UIA) patterns directly on cached element references (`InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ValuePattern.SetValue`) in the background—never stealing focus or moving your physical mouse. Falls back to a sub-50ms micro-click + instant cursor snap-back only for canvas/non-UIA visuals. |
-| **Snap-back only** | Skips UIA invoke and uses fast micro-clicks that snap your pointer immediately back to where you were working. |
-| **Normal (glide)** | Classic visible animated cursor glide (foreground). |
+| **Dual cursor (Strict)** *(default)* | Runs exclusively via `PrintWindow` + Tier-1 UIA + Tier-2 `PostMessageW` with the Virtual Ghost Cursor. **Strictly forbidden** from calling `SetCursorPos`, `SendInput`, or `SetForegroundWindow`. If a stubborn app rejects both UIA and `PostMessageW`, Sightline shows a non-intrusive **`Needs focus · Click to allow`** prompt on the floating pill instead of hijacking your mouse. |
+| **Keep mine (UIA + PostMsg + snap)** | Tries Tier-1 UIA and Tier-2 `PostMessageW` first; only falls back to a sub-50ms micro-click + instant cursor snap-back as a last resort when you are idle. |
+| **Snap-back only** | Always clicks visually and returns your pointer right away. |
+| **Normal (glide)** | Classic visible animated cursor glide in the foreground. |
 
-## 2. Virtual Ghost Cursor (`Show virtual cursor in UIA mode`)
+## 2. 3-Tier Execution Pipeline
 
-When running in cursorless UIA mode, Sightline renders a lightweight, non-blocking **virtual ghost cursor** on a click-through Windows layered overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`):
+1. **Tier 1 — UI Automation Patterns (`sightline/eyes.py`):** Invokes cached `IUIAutomationElement` references (`InvokePattern`, `TogglePattern`, `SelectionItemPattern`, `ValuePattern.SetValue`) in `<1ms` directly on the pinned `HWND` without moving the mouse or changing focus.
+2. **Tier 2 — Win32 `PostMessageW` Injection (`sightline/bg_win.py`):** Resolves the deepest child window (`ChildWindowFromPointEx` + `ScreenToClient`) and injects `WM_MOUSEMOVE` / `WM_LBUTTONDOWN` / `WM_LBUTTONUP` / `WM_MOUSEWHEEL` / `WM_CHAR` directly into the pinned window without `SetCursorPos`, `SendInput`, or `SetForegroundWindow`.
+3. **Tier 3 — Optional Physical Snap-Back:** Used only in `Keep mine` / `Snap-back only` / `Normal` modes (never in `Dual cursor (Strict)`).
 
-- **Cyan ghost arrow + expanding ripple** for background UIA `click` actions.
-- **Violet ghost arrow + field highlight** for background UIA `type` actions.
-- **Zero interference:** Clicks pass straight through the overlay, focus is never stolen, and the overlay is excluded from screenshots (`SetWindowDisplayAffinity`).
-- Toggle anytime under **Settings → Advanced & API settings → Show virtual cursor in UIA mode** (`On` by default).
+## 3. Per-Window Background Vision (`PrintWindow`)
 
-## 3. Window & Browser Tab Pinning
+- When a task is pinned to a background `HWND`, Sightline captures that window directly via Win32 `PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT)` (`0x00000002`)—rendering DWM and Chromium GPU-accelerated pages even while covered by another app.
+- Vision coordinates map relative to `GetWindowRect(hwnd)` so pixel clicks align accurately.
+- **Minimized windows:** Windows does not render minimized surfaces (`IsIconic`), so Sightline warns cleanly instead of yanking focus.
+- **DRM / all-black frames:** Automatically falls back to `BitBlt`, or desktop capture when unobstructed.
 
-- At the start of a task, Sightline pins the initial target window handle (`HWND`) and active Chromium `TabItem` (Edge, Chrome, Brave).
-- Subsequent UIA reads refresh directly from the pinned `HWND` instead of `GetForegroundWindow()`, so switching to another window (like an editor or chat app) does **not** trigger `"the window or page changed"` or `"the user took the mouse or keyboard"`.
-- Calling `focus "<tab title>"` searches open browser `TabItem` controls when the top-level window title shows a different tab, switching tabs cleanly in the background.
-- If a visual fallback step genuinely needs foreground control while you are active, click **`Paused · Click to resume`** on the floating status pill whenever you are ready.
+## 4. Virtual Ghost Cursor (2nd Cursor UX)
+
+- Runs on a click-through layered overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`), excluded from screenshots.
+- Glides smoothly between consecutive Tier-1 / Tier-2 targets with a single crisp pearl-white pointer, rounded target highlight, click ripple, and optional rounded `"Sightline"` pill badge (**Settings → Advanced & API settings → Ghost cursor name tag**).

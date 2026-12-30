@@ -122,6 +122,7 @@ class App:
         self.pondering = False                     # the model is thinking before it writes
         self.permit_lasts = False                  # this may be allowed for the whole task
         self.paused = False                        # the user has the mouse, so Sightline waits
+        self.needs_focus_msg = ""                  # non-intrusive pill notice when Strict mode needs focus
         self.timer = ""                            # it waits for something that takes its time
         self.draft, self.last_key = False, 0.0     # is there something in the typing bar, and when it last changed
         self.missed = False                        # an answer that the open settings cover
@@ -411,6 +412,12 @@ class App:
         if self.dragged:
             self._go_home((self.x, self.y))
             self._save(place=list(self.home))
+        elif self.busy and self.needs_focus_msg and self.agent:
+            self.needs_focus_msg = ""
+            if self.agent.runner.pinned_hwnd:
+                desktop.activate(self.agent.runner.pinned_hwnd, 0.5)
+            self.agent.hands.resume_now()
+            self._show_status()
         elif self.busy and self.paused and self.agent:
             self.agent.hands.resume_now()
             self.paused = False
@@ -1088,6 +1095,8 @@ class App:
             words, colour = "Paused \u00b7 Settings", HOT
         elif self.busy and self.typing:
             words, colour = "Paused \u00b7 Typing\u2026", HOT
+        elif self.busy and self.needs_focus_msg:
+            words, colour = f"{self.needs_focus_msg} \u00b7 Click to allow", HOT
         elif self.busy and self.paused:
             words, colour = "Paused \u00b7 Click to resume", HOT
         elif self.busy and self.timer:
@@ -2315,6 +2324,7 @@ class App:
         self.agent.write_out = self._write_out
         self.agent.on_ignore, self.agent.screen_reader = self._ignored, self.screen_reader
         self.agent.on_usage = lambda info: self.ui.put(lambda d=info: self._record_usage(d))
+        self.agent.runner.on_needs_focus = lambda msg: self.ui.put(lambda m=msg: (setattr(self, "needs_focus_msg", m), self._show_status()))
         self.agent.newer = lambda: self.closing or bool(self.interrupted) or any(self._is_request(job) for job in list(self.jobs.queue))
         self.agent.halted = lambda: self.halted
         self.overlay, self.eyes = overlay, eyes

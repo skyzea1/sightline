@@ -2,6 +2,16 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.4] - 2026-12-30
+
+### New Features
+- **Per-Window Background Vision (`sightline/bg_win.py`, `sightline/eyes.py`):** Captures pinned background windows directly via Win32 `PrintWindow(PW_RENDERFULLCONTENT)` (with `BitBlt` fallback and `IsIconic` minimized detection) so Sightline sees covered Chromium/DWM apps accurately while you work on top.
+- **Tier-2 `PostMessageW` Background Input (`sightline/bg_win.py`, `sightline/runner.py`):** Added client-coordinate `WM_MOUSEMOVE`/`WM_LBUTTONDOWN`/`WM_LBUTTONUP`, `WM_MOUSEWHEEL`, and `WM_CHAR` injection directly to child `HWND`s between UIA patterns and physical fallback.
+- **`Dual cursor (Strict)` Mode (`sightline/panel.py`, `sightline/runner.py`, `sightline/app.py`):** New default mouse cursor mode strictly forbidden from calling `SetCursorPos`, `SendInput`, or `SetForegroundWindow`—pausing cleanly with a clickable `Needs focus · Click to allow` pill if a stubborn app rejects both UIA and `PostMessageW`.
+
+### Documentation & Tooling
+- Updated `docs/MULTITASKING.md` and `README.md` with the 3-tier execution pipeline, `PrintWindow` vision, and `Dual cursor (Strict)` mode, plus unit tests covering all 3 paths.
+
 ## [v2.0.3] - 2026-12-30
 
 ### UI/UX Improvements

@@ -597,10 +597,10 @@ class Panel:
         loc_disp = f"{in_ram} in RAM" if in_ram else (f"{tot_mb:.0f} MB on disk" if tot_mb >= 1 else "Not downloaded")
         y = self._row(c, y, "adv-local", "Local models (STT & TTS)", self.local_models, loc_disp, mark=NEXT,
                       info="Local AI models:\nOverview: View memory and disk usage for offline speech-to-text and voice models.\nUnload: Free RAM right away without deleting downloaded files.\nDelete: Remove local model files from disk completely.")
-        cur_labels = {"keep": "Keep mine (UIA + snap)", "snap": "Snap-back only", "glide": "Normal (glide)"}
-        cur = CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep")
-        y = self._row(c, y, "adv-cursor", "Mouse cursor", lambda: self._cycle_env("SIGHTLINE_CURSOR_MODE", ("keep", "snap", "glide"), "keep"), cur_labels.get(cur, cur),
-                      info="Mouse cursor:\nKeep mine: Clicks and types in the background without stealing your mouse, and snaps your pointer back if a visual click is needed.\nSnap-back only: Always clicks visually, then returns your mouse right away.\nNormal: Visibly moves your mouse cursor across the screen to click.")
+        cur_labels = {"dual": "Dual cursor (Strict)", "keep": "Keep mine (UIA + PostMsg + snap)", "snap": "Snap-back only", "glide": "Normal (glide)"}
+        cur = CONFIG.get("SIGHTLINE_CURSOR_MODE", "dual")
+        y = self._row(c, y, "adv-cursor", "Mouse cursor", lambda: self._cycle_env("SIGHTLINE_CURSOR_MODE", ("dual", "keep", "snap", "glide"), "dual"), cur_labels.get(cur, cur),
+                      info="Mouse cursor:\nDual cursor (Strict): Works 100% in the background with your 2nd virtual cursor and never steals your real mouse or focus.\nKeep mine: Tries background UIA and PostMessage first, and only snaps your mouse back as a last resort when idle.\nSnap-back only: Always clicks visually, then returns your mouse right away.\nNormal: Visibly moves your mouse cursor across the screen to click.")
         ghost_on = CONFIG.get("SIGHTLINE_GHOST_CURSOR", "1") != "0"
         y = self._row(c, y, "adv-ghost", "Show virtual cursor in UIA mode", lambda: (models.save_env("SIGHTLINE_GHOST_CURSOR", "0" if ghost_on else "1"), self.advanced()), "On" if ghost_on else "Off",
                       info="Virtual ghost cursor:\nOn: Glides a Mirage ghost pointer and ripple across targets where Sightline clicks or types without touching your mouse.\nOff: Runs silently in the background with no cursor animation.")

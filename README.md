@@ -37,8 +37,8 @@ Download the latest release from [**GitHub Releases**](https://github.com/skyzea
 
 ## Key Features
 
-### 1. Background Multitasking & Virtual Ghost Cursor
-- **Cursorless UIA execution (`Keep mine (UIA + snap)`):** Clicks buttons, switches tabs, toggles checkboxes, and fills form fields directly via Windows UI Automation (`InvokePattern`, `ValuePattern.SetValue`) on cached element handles—without moving your physical mouse or stealing foreground focus.
+### 1. True 2-Cursor Multitasking & Per-Window Background Vision
+- **3-Tier Zero-Steal Engine (`Dual cursor (Strict)` default):** Runs Tier-1 Windows UI Automation (`InvokePattern`, `ValuePattern.SetValue`) → Tier-2 Win32 `PostMessageW` (`WM_LBUTTONDOWN`/`WM_CHAR`/`WM_MOUSEWHEEL`) paired with `PrintWindow(PW_RENDERFULLCONTENT)` per-window background vision—seeing and acting inside covered windows without ever calling `SetCursorPos`, `SendInput`, or `SetForegroundWindow`.
 - **Click-through Virtual Ghost Cursor:** A translucent glowing pointer + ripple ring (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`) shows where Sightline acts in the background while your real cursor stays 100% yours. Toggle anytime in **Settings → Advanced & API settings**.
 - **Pinned Window & Browser Tab Tracking:** Pins your target `HWND` and Chromium `TabItem` at task start, resolves inactive tabs via `focus`, and lets you keep typing in another app while Sightline finishes the job.
 - Read more: [docs/MULTITASKING.md](docs/MULTITASKING.md)

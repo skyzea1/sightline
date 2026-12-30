@@ -2170,7 +2170,8 @@ class Agent:
         def include(rect, rgb):
             return self.live.changed((scene.window.hwnd, rect, ring), rgb, force)
 
-        data, size, rect = self.eyes.screen.jpeg(scene.window.rect, 1600, ring=ring, include=include if self.live else None)
+        target_hwnd = scene.window.hwnd if (self.runner.pinned_hwnd and scene.window.hwnd == self.runner.pinned_hwnd) else 0
+        data, size, rect = self.eyes.screen.jpeg(scene.window.rect, 1600, ring=ring, include=include if self.live else None, hwnd=target_hwnd)
         if not data:
             return ""
         if ring:
@@ -2213,7 +2214,8 @@ class Agent:
         scene, model = self.runner._scene(), self.model
         if not scene.window:
             return None
-        data, size, rect = self.eyes.screen.jpeg(scene.window.rect)
+        target_hwnd = scene.window.hwnd if (self.runner.pinned_hwnd and scene.window.hwnd == self.runner.pinned_hwnd) else 0
+        data, size, rect = self.eyes.screen.jpeg(scene.window.rect, hwnd=target_hwnd)
         view, timing = View(rect, size, model.scale, model.swap), model.timing
         pending = None
         if self.live:

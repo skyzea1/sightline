@@ -13,7 +13,7 @@ from .aim import TRAINERS
 from .allow import EVERY_TIME, Allowed, kinds, foreign
 from .files import Downloads, find, size
 from .timer import Timer, spell
-from . import ground
+from . import bg_win, ground
 from .eyes import ACTIONABLE, Control, Eyes, Pane, Scene, changed_fraction, hides, labels, nearest_dot, tells_nothing
 from .hands import Hands, InputBlocked, Interrupted
 from .instructions import Instructions
@@ -170,11 +170,11 @@ class Apps:
 class Picture:
     """The window before an action: coarse all over, full detail around the spot being touched."""
 
-    def __init__(self, screen, rect: desktop.Rect, spot: tuple[int, int] | None = None):
-        self.screen, self.rect = screen, rect
+    def __init__(self, screen, rect: desktop.Rect, spot: tuple[int, int] | None = None, hwnd: int = 0):
+        self.screen, self.rect, self.hwnd = screen, rect, hwnd
         self.near = (spot[0] - 60, spot[1] - 40, spot[0] + 60, spot[1] + 40) if spot else None
         self.wide, self.close = self._take()
-        self.full = screen.crop(rect)[0].copy()
+        self.full = (screen.window_crop(hwnd, rect)[0] if (hwnd and hasattr(screen, "window_crop")) else screen.crop(rect)[0]).copy()
 
     def detail(self, wait) -> tuple[int, int] | None:
         """Where something small changed for good, such as one word that is bold now. Not a blinking cursor, nor what moves by itself."""
@@ -195,6 +195,9 @@ class Picture:
         return int(xs[n]) + max(self.rect[0], 0), int(ys[n]) + max(self.rect[1], 0)
 
     def _take(self):
+        if self.hwnd and hasattr(self.screen, "window_crop"):
+            img, _ = self.screen.window_crop(self.hwnd, self.rect)
+            return img[::4, ::4].astype("int16"), None
         wide = self.screen.thumb(self.rect)
         return wide, self.screen.crop(self.near)[0].astype("int16") if self.near else None
 
@@ -267,6 +270,7 @@ class Runner(Reflex):
         self._front_pid = 0              # whose window was in front after the last action
         self.pinned_hwnd = 0             # target window pinned at task start for background multitasking
         self.pinned_tab = ""             # active browser TabItem name when pinned
+        self.on_needs_focus = None       # optional callback(str) when Strict Dual Cursor hits a stubborn app
         self.watch = Watch(eyes, hands.sleep)    # notices what comes up by itself
         hands.on_type = self.watch.typing
         self.steps = Steps(self)         # what was done, to take it back
@@ -310,22 +314,26 @@ class Runner(Reflex):
         return None
 
     def _can_run_cursorless(self, action: Action) -> bool:
-        """True when this step can run via background UIA / tab / URL without touching user mouse or keyboard."""
+        """True when this step can run via Tier-1 UIA or Tier-2 PostMessageW without touching user mouse/keyboard."""
         from .models import CONFIG
-        if CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep") != "keep":
+        mode = bg_win.cursor_mode_of(CONFIG)
+        if mode not in ("dual", "keep"):
             return False
         if action.verb == "focus":
             return True
         if action.verb == "open" and re.match(r"^https?://|^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|ai|in|co|gov|edu|app|uk|me|tv)(/\S*)?$", action.text.strip(), re.I):
             return True
-        if action.verb == "type" and action.target and not action.text.endswith("\n"):
-            hit = self._find_background(action.target)
-            if hit and hit[0].key and hit[0].role in ("edit", "combobox", "spinner"):
-                return True
-        if action.verb == "click" and action.target:
-            hit = self._find_background(action.target)
-            if hit and hit[0].key and hit[0].role in ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem"):
-                return True
+        if action.verb == "scroll" and self.pinned_hwnd and desktop.exists(self.pinned_hwnd):
+            return True
+        if action.verb in ("click", "double", "right", "type"):
+            if mode == "dual":
+                return True  # Strict Dual Cursor mode NEVER yields to physical mouse/keyboard!
+            if self.pinned_hwnd and desktop.exists(self.pinned_hwnd):
+                return True  # Tier-1 UIA or Tier-2 PostMessageW on pinned window
+            if action.target:
+                hit = self._find_background(action.target)
+                if hit:
+                    return True
         return False
 
     def run(self, action: Action) -> Result:
@@ -791,7 +799,9 @@ class Runner(Reflex):
                 return Result("ok", self._difference(before, scene))
             waited = time.perf_counter() - start
             # The controls normally change within 0.3 s. Past that, a changed picture is all we will get.
-            if waited > (timeout or self.REACT) or (not background and picture is not None and waited > 0.3 and picture.changed()):
+            if waited > (timeout or self.REACT) or (picture is not None and waited > 0.28 and picture.changed()):
+                if background and picture is not None and picture.changed():
+                    return Result("ok", "window updated in background")
                 break
         if background:
             return Result("weak", "invoked in background")
@@ -840,8 +850,9 @@ class Runner(Reflex):
         return window, frozenset((c.role, _timeless(c.name), _timeless(c.value), c.state, c.enabled) for c in scene.controls
                                  if _timeless(c.name) != "<time>" and not (restless and (c.role, c.key or c.rect) in restless))
 
-    def _picture(self, scene: Scene, spot: tuple[int, int] | None = None) -> Picture:
-        return Picture(self.eyes.screen, scene.window.rect if scene.window else (0, 0, 10 ** 5, 10 ** 5), spot)
+    def _picture(self, scene: Scene, spot: tuple[int, int] | None = None, background: bool = False) -> Picture:
+        hw = scene.window.hwnd if (background and scene.window) else 0
+        return Picture(self.eyes.screen, scene.window.rect if scene.window else (0, 0, 10 ** 5, 10 ** 5), spot, hwnd=hw)
 
     # --- safety ---------------------------------------------------------------------------
     def _ask(self, question: str, refused: str, kinds: set[str] = frozenset(), place: str = "") -> None:
@@ -950,29 +961,59 @@ class Runner(Reflex):
 
     def _click(self, action: Action, button: str = "left", count: int = 1, again: bool = True) -> Result:
         from .models import CONFIG
-        cursor_mode = CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep")
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
         self.hands.restore_cursor = cursor_mode != "glide"
         a = action.target
         uia_roles = ("button", "checkbox", "radio", "tab", "menuitem", "link", "listitem", "treeitem")
-        # Layer 1: True cursorless background UIA invoke (ZERO focus stealing, works even when covered!)
-        if cursor_mode == "keep" and button == "left" and count == 1:
-            bg = self._find_background(a)
-            if bg and bg[0].key and bg[0].role in uia_roles:
-                control, scene = bg
-                x, y = control.center
-                self._keep_open(scene, [(x, y)])
-                self._guard("click", control.name or a.name or "", win=scene.window)
-                invoked = [False]
-                self._ghost(control, x, y, "click")
-                def _do_uia():
-                    invoked[0] = self.eyes.invoke_control(control, x, y)
-                cand = self._react(scene, None, _do_uia, background=True)
-                if invoked[0] and cand.status in ("ok", "weak"):
-                    self.steps.clicked = (scene.window, control)
-                    if cand.status == "ok":
-                        self._turns(control)
+        # Tier 1: True cursorless background UIA invoke (ZERO focus stealing, works even when covered!)
+        bg = self._find_background(a) if cursor_mode in ("dual", "keep") else None
+        if cursor_mode in ("dual", "keep") and button == "left" and count == 1 and bg and bg[0].key and bg[0].role in uia_roles:
+            control, scene = bg
+            x, y = control.center
+            self._keep_open(scene, [(x, y)])
+            self._guard("click", control.name or a.name or "", win=scene.window)
+            invoked = [False]
+            self._ghost(control, x, y, "click")
+            def _do_uia():
+                invoked[0] = self.eyes.invoke_control(control, x, y)
+            cand = self._react(scene, None, _do_uia, background=True)
+            if invoked[0] and cand.status in ("ok", "weak"):
+                self.steps.clicked = (scene.window, control)
+                if cand.status == "ok":
+                    self._turns(control)
+                return cand
+        # Tier 2: Background Win32 PostMessageW coordinate injection (ZERO SetCursorPos, ZERO SetForegroundWindow)
+        if cursor_mode in ("dual", "keep"):
+            scene_bg = bg[1] if bg else self._scene(0.8)
+            control_bg = bg[0] if bg else None
+            target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
+            bx = by = None
+            if control_bg:
+                bx, by = control_bg.center
+            elif a and a.point and self.view:
+                bx, by = self.view.to_screen(*a.point)
+            if target_hwnd and bx is not None and by is not None:
+                if bg_win.is_minimized(target_hwnd):
+                    return Result("fail", "The pinned window is minimized. Restore it so Sightline can click in the background.")
+                if button == "left":
+                    self._keep_open(scene_bg, [(bx, by)])
+                    self._guard("click", (control_bg.name if control_bg else "") or (a.name if a else ""), win=scene_bg.window)
+                self._ghost(control_bg, bx, by, "click")
+                posted = [False]
+                def _do_post():
+                    posted[0] = bg_win.post_click(target_hwnd, bx, by, button, count)
+                bg_pic = self._picture(scene_bg, (bx, by), background=True) if hasattr(self.eyes, "screen") else None
+                cand = self._react(scene_bg, bg_pic, _do_post, background=True)
+                if posted[0] and (cand.status == "ok" or (cand.status == "weak" and (cursor_mode == "dual" or self.hands.taken))):
+                    self.steps.clicked = (scene_bg.window, control_bg)
                     return cand
-        # Layer 2: Physical click fallback (fast micro-click + instant cursor snap-back, or glide)
+        # Strict Dual Cursor mode: NEVER steal user's real mouse or foreground focus!
+        if cursor_mode == "dual":
+            label = (bg[0].name if bg else "") or (a.name if a else "target")
+            if self.on_needs_focus:
+                self.on_needs_focus(f'Needs focus to click "{label[:40]}"')
+            return Result("fail", f'Needs focus to click "{label[:40]}" (Dual cursor Strict mode prevented stealing your mouse)')
+        # Tier 3: Physical click fallback (fast micro-click + instant cursor snap-back, or glide)
         self._ready()
         self._loaded()
         x, y, control, scene = self._place(a)
@@ -1406,26 +1447,41 @@ class Runner(Reflex):
     def do_type(self, a: Action) -> Result:
         from .models import CONFIG
         self._last_click = None
-        # Layer 1: Background UIA ValuePattern.SetValue (zero focus stealing, zero cursor movement!)
-        if CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep") == "keep" and a.target and not a.text.endswith("\n"):
-            bg = self._find_background(a.target)
-            if bg and bg[0].key and bg[0].role in ("edit", "combobox", "spinner"):
-                control, scene = bg
-                if reason := self.instructions.blocked_label(control.name):
-                    raise Miss(reason)
-                if not self._is_command_line(scene):
-                    body = a.text.rstrip("\n")
-                    self._ghost(control, *control.center, "type")
-                    if self.eyes.set_value(control, body):
-                        want = _flat(body)
-                        after = self._scene(0.6)
-                        updated = next((c for c in after.controls if c.key == control.key), None)
-                        got = _flat(updated.value) if updated else ""
-                        if not want or not got or want in got or self._part(got, want):
-                            if scene.window:
-                                self.steps.field = Field(scene.window, control, control.value)
-                                self.steps.field.after = updated.value if updated else body
-                            return Result("ok", f'{control.role} "{control.name[:40]}" contains the text')
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        # Tier 1: Background UIA ValuePattern.SetValue (zero focus stealing, zero cursor movement!)
+        bg = self._find_background(a.target) if (cursor_mode in ("dual", "keep") and a.target) else None
+        if cursor_mode in ("dual", "keep") and bg and bg[0].key and bg[0].role in ("edit", "combobox", "spinner") and not a.text.endswith("\n"):
+            control, scene = bg
+            if reason := self.instructions.blocked_label(control.name):
+                raise Miss(reason)
+            if not self._is_command_line(scene):
+                body = a.text.rstrip("\n")
+                self._ghost(control, *control.center, "type")
+                if self.eyes.set_value(control, body):
+                    want = _flat(body)
+                    after = self._scene(0.6)
+                    updated = next((c for c in after.controls if c.key == control.key), None)
+                    got = _flat(updated.value) if updated else ""
+                    if not want or not got or want in got or self._part(got, want):
+                        if scene.window:
+                            self.steps.field = Field(scene.window, control, control.value)
+                            self.steps.field.after = updated.value if updated else body
+                        return Result("ok", f'{control.role} "{control.name[:40]}" contains the text')
+        # Tier 2: Background Win32 PostMessageW WM_CHAR typing (zero foreground steal)
+        if cursor_mode in ("dual", "keep"):
+            scene_bg = bg[1] if bg else self._scene(0.8)
+            control_bg = bg[0] if bg else None
+            target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
+            if target_hwnd and not self._is_command_line(scene_bg):
+                tx, ty = control_bg.center if control_bg else (None, None)
+                if control_bg:
+                    self._ghost(control_bg, *control_bg.center, "type")
+                if bg_win.post_type(target_hwnd, a.text, tx, ty):
+                    return Result("ok", f'typed in background into "{(control_bg.name if control_bg else scene_bg.window.title)[:40]}"')
+        if cursor_mode == "dual":
+            if self.on_needs_focus:
+                self.on_needs_focus("Needs focus to type")
+            return Result("fail", "Needs focus to type (Dual cursor Strict mode prevented stealing your keyboard)")
         self._ready()
         if a.target:
             x, y, control, scene = self._place(a.target)
@@ -1580,10 +1636,26 @@ class Runner(Reflex):
         return None
 
     def do_scroll(self, a: Action) -> Result:
+        from .models import CONFIG
         if no := self._no_scroll(a.text):
             return no
-        self._ready()
         self._last_click = None
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        if cursor_mode in ("dual", "keep") and not a.words:
+            scene_bg = self._scene(0.8)
+            target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
+            if target_hwnd and scene_bg.window:
+                l, t, r, b = scene_bg.window.rect
+                sx, sy = (l + r) // 2, (t + b) // 2
+                n = a.amount
+                dx, dy = {"up": (0, n), "down": (0, -n), "left": (-n, 0), "right": (n, 0)}[a.text]
+                if bg_win.post_scroll(target_hwnd, sx, sy, dx, dy):
+                    return Result("ok", f"scrolled {a.text} in background")
+            if cursor_mode == "dual":
+                if self.on_needs_focus:
+                    self.on_needs_focus("Needs focus to scroll")
+                return Result("fail", "Needs focus to scroll (Dual cursor Strict mode prevented stealing your mouse)")
+        self._ready()
         if a.target:
             x, y, _, scene = self._place(a.target)
             pane = self._pane(scene, a.text, (x, y))
@@ -2102,7 +2174,8 @@ class Runner(Reflex):
 
     def do_focus(self, a: Action) -> Result:
         from .models import CONFIG
-        bg_mode = CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep") == "keep"
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        bg_mode = cursor_mode in ("dual", "keep")
         win = self.window(a.text)
         if not win:
             # Top-level browser title only shows the active tab: search background browser TabItems!
@@ -2122,7 +2195,7 @@ class Runner(Reflex):
             return self._no_window()
         self.pinned_hwnd = win.hwnd
         self.hands.target_hwnd = win.hwnd
-        if bg_mode and self.hands.taken and desktop.foreground() != win.hwnd:
+        if (cursor_mode == "dual" or (bg_mode and self.hands.taken)) and desktop.foreground() != win.hwnd:
             return Result("ok", f'targeting "{win.title[:60]}" in background')
         if desktop.activate(win.hwnd):
             return Result("ok", f'"{win.title[:60]}" is in front')
@@ -2321,7 +2394,7 @@ class Runner(Reflex):
     def _open_url(self, url: str) -> Result:
         from .models import CONFIG
         prev_front = desktop.foreground()
-        user_elsewhere = (CONFIG.get("SIGHTLINE_CURSOR_MODE", "keep") == "keep" and prev_front
+        user_elsewhere = (bg_win.cursor_mode_of(CONFIG) in ("dual", "keep") and prev_front
                           and desktop.pid_of(prev_front) not in desktop.OWN_PIDS
                           and (desktop.exe_of(desktop.pid_of(prev_front)) or "").lower() not in BROWSERS)
         window = self._in_use()

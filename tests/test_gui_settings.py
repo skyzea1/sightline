@@ -200,7 +200,7 @@ def test_no_undefined_globals_in_core_modules():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "sightline"
-    for fname in ("cache.py", "secrets.py", "models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
+    for fname in ("bg_win.py", "cache.py", "secrets.py", "models.py", "natural.py", "voice.py", "app.py", "panel.py", "updater.py"):
         src_text = (root / fname).read_text(encoding="utf-8")
         tree = ast.parse(src_text, fname)
         mod = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__package__", "__spec__"}
@@ -1029,3 +1029,77 @@ def test_v203_ui_consistency_single_cursor_and_rounded_popups():
     assert "c.stroke_round(pill_rect" in ov, "Sightline cursor badge must use smooth rounded pill border"
     assert "desktop.round_popup(desktop.handle(w), 0x404044, self.px(12))" in pan, "Tooltips must use native 12px rounded popup matching app design"
     assert (root / "docs" / "UI_GUIDELINES.md").exists()
+
+
+def test_v204_dual_cursor_printwindow_postmessage_and_strict_mode(monkeypatch):
+    import numpy as np
+    from types import SimpleNamespace
+    from sightline import bg_win, eyes as eyes_mod, hands as hands_mod, models, runner as runner_mod, script
+
+    # 1. PrintWindow capture path is selected for pinned background HWND and maps coordinates to window rect
+    fake_rgb = np.full((300, 400, 3), 180, dtype=np.uint8)
+    pw_calls = []
+    monkeypatch.setattr(bg_win, "capture_window", lambda hw: (pw_calls.append(hw), (fake_rgb, (100, 50, 500, 350), "printwindow"))[1])
+    monkeypatch.setattr(eyes_mod, "MAC", False)
+    monkeypatch.setattr(eyes_mod.desktop, "foreground", lambda: 999)  # user is in another app
+    scr = eyes_mod.Screen.__new__(eyes_mod.Screen)
+    scr.count, scr.captured, scr.pointer, scr.shown = 0, 0.0, None, None
+    scr.last_capture_source, scr.last_bg_status = "desktop", ""
+    img, actual = scr.window_crop(200, (100, 50, 500, 350))
+    assert pw_calls == [200]
+    assert actual == (100, 50, 500, 350)
+    assert img.shape == (300, 400, 3)
+    assert scr.last_capture_source == "printwindow"
+
+    # 2. Fallback from UIA -> PostMessageW client-coord clicking with ZERO SetCursorPos / SendInput / SetForegroundWindow
+    events = {"post_click": [], "post_type": [], "post_scroll": [], "activate": [], "phys_click": [], "needs_focus": []}
+    win = SimpleNamespace(hwnd=200, title="Background Canvas App", exe="msedge.exe", cls="Chrome_WidgetWin_1", rect=(100, 50, 500, 350), pid=222)
+    c_canvas = eyes_mod.Control(id=10, role="custom", name="Play", rect=(200, 150, 260, 190), value="", key=(5, 10), hwnd=200)
+    changed = [False]
+
+    class _FakeEyes:
+        def __init__(self):
+            self.screen = scr
+        def scene(self, timeout=0.6, hwnd=0):
+            ctrl = eyes_mod.Control(id=10, role="custom", name="Playing" if changed[0] else "Play", rect=(200, 150, 260, 190), value="", key=(5, 10), hwnd=200)
+            return eyes_mod.Scene(win, [ctrl], False, True, 1.0)
+        def invoke_control(self, c, x=-1, y=-1):
+            return False  # UIA unsupported -> must fall back to Tier-2 PostMessageW!
+        def set_value(self, c, text):
+            return False  # UIA SetValue unsupported -> must fall back to Tier-2 PostMessageW WM_CHAR!
+
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "dual")
+    monkeypatch.setattr(runner_mod.desktop, "exists", lambda hw: hw == 200)
+    monkeypatch.setattr(runner_mod.desktop, "shown", lambda hw: hw == 200)
+    monkeypatch.setattr(runner_mod.desktop, "foreground", lambda: 999)
+    monkeypatch.setattr(runner_mod.desktop, "activate", lambda hw, *a, **k: events["activate"].append(hw) or True)
+    monkeypatch.setattr(bg_win, "is_minimized", lambda hw: False)
+    monkeypatch.setattr(bg_win, "post_click", lambda hw, x, y, btn="left", cnt=1: (events["post_click"].append((hw, x, y, btn)), changed.__setitem__(0, True), True)[-1])
+    monkeypatch.setattr(bg_win, "post_type", lambda hw, txt, x=None, y=None: (events["post_type"].append((hw, txt)), True)[-1])
+    monkeypatch.setattr(bg_win, "post_scroll", lambda hw, x, y, dx=0, dy=0: (events["post_scroll"].append((hw, dx, dy)), True)[-1])
+
+    h = hands_mod.Hands(watch_user=False)
+    h.click = lambda *a, **k: events["phys_click"].append(a)
+    r = runner_mod.Runner(_FakeEyes(), h)
+    r.pinned_hwnd = 200
+    r.seen = r._scene()
+    r.on_needs_focus = lambda msg: events["needs_focus"].append(msg)
+
+    res_click = r.run(script.parse("click #10"))
+    assert res_click.status == "ok"
+    assert events["post_click"] == [(200, 230, 170, "left")]
+    assert events["phys_click"] == [] and events["activate"] == []
+
+    res_type = r.run(script.parse('type #10 "hello"'))
+    assert res_type.status == "ok" and events["post_type"] == [(200, "hello")]
+
+    res_scroll = r.run(script.parse("scroll down"))
+    assert res_scroll.status == "ok" and len(events["post_scroll"]) == 1
+    assert events["phys_click"] == [] and events["activate"] == []
+
+    # 3. Dual cursor (Strict) NEVER steals physical input even when BOTH UIA and PostMessageW fail!
+    monkeypatch.setattr(bg_win, "post_click", lambda *a, **k: False)
+    res_fail = r.run(script.parse("click #10"))
+    assert res_fail.status == "fail" and "Needs focus to click" in res_fail.note
+    assert events["phys_click"] == [] and events["activate"] == []
+    assert len(events["needs_focus"]) == 1
