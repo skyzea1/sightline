@@ -58,8 +58,13 @@ PROVIDERS = {
 }
 
 
-SPEECH_ONLY = {"mistral": Provider("https://api.mistral.ai/v1", "MISTRAL_API_KEY"), "pc": Provider("", "")}
-SPEECH = ["openrouter", "mistral", "openai", "groq", "pc"]     # those that can write down speech
+SPEECH_ONLY = {
+    "mistral": Provider("https://api.mistral.ai/v1", "MISTRAL_API_KEY"),
+    "assemblyai": Provider("https://api.assemblyai.com/v2", "ASSEMBLYAI_API_KEY"),
+    "speechmatics": Provider("https://eu1.asr.api.speechmatics.com/v2", "SPEECHMATICS_API_KEY"),
+    "pc": Provider("", ""),
+}
+SPEECH = ["openrouter", "mistral", "openai", "groq", "assemblyai", "speechmatics", "pc"]     # those that can write down speech
 PC_EARS = "pc:moonshine-tiny"       # writes down speech on this PC, without a key: used when no other is set up
 
 
@@ -69,7 +74,8 @@ FREE_BACKUPS = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"]
 TITLES = {"deepseek": "DeepSeek", "openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Google Gemini",
           "codex": "ChatGPT (via Codex)",
           "moonshot": "Moonshot (Kimi)", "fireworks": "Fireworks", "groq": "Groq", "ollama": "Ollama", "lmstudio": "LM Studio",
-          "custom": "Other address", "mistral": "Mistral", "pc": "This Mac" if sys.platform == "darwin" else "This PC"}
+          "custom": "Other address", "mistral": "Mistral", "assemblyai": "AssemblyAI", "speechmatics": "Speechmatics",
+          "pc": "This Mac" if sys.platform == "darwin" else "This PC"}
 LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 # Thinking counts against the length of the reply, so it gets room of its own.
 ROOM = {"none": 0, "minimal": 2000, "low": 4000, "medium": 8000, "high": 12000, "xhigh": 24000, "max": 24000}
@@ -132,6 +138,44 @@ def load_choice(path: Path = WINDOW) -> None:
     if isinstance(brain, dict) and brain.get("model"):
         CHOICE.clear()
         CHOICE.update(brain)
+
+
+CUSTOM_PROMPT = ROOT / "custom_instructions.txt"
+SYSTEM_OVERRIDE = ROOT / "system_prompt_override.txt"
+
+
+def load_custom_prompt() -> str:
+    try:
+        return CUSTOM_PROMPT.read_text(encoding="utf-8").strip() if CUSTOM_PROMPT.exists() else ""
+    except OSError:
+        return ""
+
+
+def save_custom_prompt(text: str) -> None:
+    text = text.strip()
+    if not text:
+        if CUSTOM_PROMPT.exists():
+            CUSTOM_PROMPT.unlink()
+        return
+    CUSTOM_PROMPT.parent.mkdir(parents=True, exist_ok=True)
+    CUSTOM_PROMPT.write_text(text + "\n", encoding="utf-8")
+
+
+def load_system_override() -> str:
+    try:
+        return SYSTEM_OVERRIDE.read_text(encoding="utf-8").strip() if SYSTEM_OVERRIDE.exists() else ""
+    except OSError:
+        return ""
+
+
+def save_system_override(text: str) -> None:
+    text = text.strip()
+    if not text:
+        if SYSTEM_OVERRIDE.exists():
+            SYSTEM_OVERRIDE.unlink()
+        return
+    SYSTEM_OVERRIDE.parent.mkdir(parents=True, exist_ok=True)
+    SYSTEM_OVERRIDE.write_text(text + "\n", encoding="utf-8")
 
 
 def save_env(name: str, value: str) -> None:
@@ -218,6 +262,8 @@ def address(provider: str) -> tuple[str, dict]:
     key = CONFIG.get(p.key, "") if p.key else ""
     if p.key and not key and provider != "custom":
         raise ModelError(f"{p.key} is not set. Right-click the bar to add it, or put it in the .env file")
+    if provider == "assemblyai":
+        return url, {"Authorization": key} if key else {}
     return url, {"Authorization": f"Bearer {key}"} if key else {}
 
 
@@ -301,6 +347,35 @@ def _unlisted(found: dict[str, Offer]) -> None:
 
 def list_transcribers(provider: str) -> list[Offer]:
     """The models of a provider that write down speech, and that ZeroDive can use."""
+    if provider == "assemblyai":
+        url, headers = address("assemblyai")
+        try:
+            r = httpx.get(f"{url}/transcript", headers=headers, params={"limit": 1}, timeout=15)
+        except httpx.HTTPError as e:
+            raise ModelError("could not reach AssemblyAI") from e
+        if r.status_code in (401, 403):
+            raise ModelError("AssemblyAI did not accept the key", 401)
+        if r.status_code >= 400:
+            raise ModelError(f"AssemblyAI returned {r.status_code}", r.status_code)
+        return [
+            Offer("universal-3-6-pro", "Universal-3 Pro (Fast Sync)", "AssemblyAI sync STT"),
+            Offer("universal-2", "Universal-2", "AssemblyAI sync STT"),
+            Offer("best", "Best (Async v2)", "AssemblyAI async v2"),
+        ]
+    if provider == "speechmatics":
+        url, headers = address("speechmatics")
+        try:
+            r = httpx.get(f"{url}/jobs/", headers=headers, params={"limit": 1}, timeout=15)
+        except httpx.HTTPError as e:
+            raise ModelError("could not reach Speechmatics") from e
+        if r.status_code in (401, 403):
+            raise ModelError("Speechmatics did not accept the key", 401)
+        if r.status_code >= 400:
+            raise ModelError(f"Speechmatics returned {r.status_code}", r.status_code)
+        return [
+            Offer("enhanced", "Speechmatics Enhanced", "Higher accuracy"),
+            Offer("standard", "Speechmatics Standard", "Faster, lower cost"),
+        ]
     found = {}
     for m in _rows(provider, {"output_modalities": "transcription"} if provider == "openrouter" else None):
         name = str(m.get("id", ""))
@@ -392,7 +467,10 @@ class Model:
         p = PROVIDERS[self.provider]
         self.url, headers = ("", {}) if self.provider == "codex" else address(self.provider)
         self.title = known.get("title") or self.name.rpartition("/")[2]
-        self.levels = known["levels"] if known.get("levels") is not None else None if self.provider == "openrouter" else levels_of(self.provider, self.name)
+        if self.provider in ("openrouter", "codex"):
+            self.levels = known["levels"] if known.get("levels") is not None else (None if self.provider == "openrouter" else [])
+        else:
+            self.levels = levels_of(self.provider, self.name)
         self.most = known.get("most") or 0
         self.effort, self.refused = effort, False
         self.thinking = False            # it is thinking right now

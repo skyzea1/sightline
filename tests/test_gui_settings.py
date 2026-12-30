@@ -120,3 +120,55 @@ def test_updater_clean_env():
     assert "_MEI000026e82" not in cleaned["PATH"]
     assert r"C:\Windows\System32" in cleaned["PATH"]
     assert cleaned["KEEP_ME"] == "yes"
+
+
+def test_v106_features(tmp_path, monkeypatch):
+    from zerodive import natural, voice
+
+    # 1. Fireworks cached 4-level list in window.json must still refresh to official 6 levels
+    monkeypatch.setitem(models.CONFIG, "FIREWORKS_API_KEY", "fw-test-key")
+    stale_known = {"title": "DeepSeek V4", "levels": ["none", "low", "medium", "high"], "vision": True, "most": 131072}
+    m = models.Model("fireworks:accounts/fireworks/models/deepseek-v4", "high", known=stale_known)
+    assert m.levels == ["none", "low", "medium", "high", "xhigh", "max"]
+    m.close()
+
+    # 2. AssemblyAI & Speechmatics STT + Cloud TTS registration and headers
+    assert "assemblyai" in models.SPEECH and "speechmatics" in models.SPEECH
+    monkeypatch.setitem(models.CONFIG, "ASSEMBLYAI_API_KEY", "aai-secret")
+    monkeypatch.setitem(models.CONFIG, "SPEECHMATICS_API_KEY", "sm-secret")
+    _, aai_hdr = models.address("assemblyai")
+    assert aai_hdr == {"Authorization": "aai-secret"}  # no Bearer prefix
+    _, sm_hdr = models.address("speechmatics")
+    assert sm_hdr == {"Authorization": "Bearer sm-secret"}
+    assert isinstance(voice.service("assemblyai:universal-3-6-pro"), voice.AssemblyAISTT)
+    assert isinstance(voice.service("speechmatics:enhanced"), voice.SpeechmaticsSTT)
+    assert voice.cloud_tts_provider("aai:aai-kyla") == "assemblyai"
+    assert voice.cloud_tts_provider("sm:sarah") == "speechmatics"
+    assert voice.voice_title("aai:aai-kyla") == "Kyla"
+    assert voice.voice_title("sm:sarah") == "Sarah"
+
+    # 3. Custom prompt & system override save/load/clear
+    monkeypatch.setattr(models, "CUSTOM_PROMPT", tmp_path / "custom_instructions.txt")
+    monkeypatch.setattr(models, "SYSTEM_OVERRIDE", tmp_path / "system_prompt_override.txt")
+    assert models.load_custom_prompt() == ""
+    models.save_custom_prompt("Always confirm before closing tabs.")
+    assert models.load_custom_prompt() == "Always confirm before closing tabs."
+    models.save_custom_prompt("")
+    assert models.load_custom_prompt() == ""
+    models.save_system_override("Custom system {coords}")
+    assert models.load_system_override() == "Custom system {coords}"
+    models.save_system_override("")
+    assert models.load_system_override() == ""
+
+    # 4. OnPC & Kokoro unload
+    pc = voice.OnPC()
+    pc._net = ("fake", "fake", {})
+    assert pc.loaded()
+    pc.unload()
+    assert not pc.loaded()
+    ko = natural.Kokoro()
+    ko._net = object()
+    ko.ready = True
+    assert ko.loaded()
+    ko.unload()
+    assert not ko.loaded() and not ko.ready

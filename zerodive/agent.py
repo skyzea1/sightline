@@ -749,6 +749,7 @@ class Agent:
         self.todo: list[tuple[str, bool]] = []       # the subtasks of the running task, and which are finished
         self._forget_pages()
         self.on_ignore = lambda going_on: None      # the words were not meant for ZeroDive; it goes on with this earlier task, if any
+        self.on_usage = None                         # optional callback(dict) after each model turn for live stats
         self.turning, self.newer = threading.Lock(), lambda: False      # is there already a newer request? The lock is held while one comes in
         self.halted = lambda: ""         # why the user stopped the present task, also when that was before it began to act
         self._last = "", 0.0             # the user's last request, and when it ended
@@ -1545,7 +1546,14 @@ class Agent:
         policy = LIVE_SYSTEM if self.live else SYSTEM
         if self.brief:
             policy = brief.SYSTEM + (brief.SIGHT if self.model.vision else "")
-        system = policy.replace("{coords}", COORDS[self.model.scale] + (", y first" if self.model.swap else "")) + (BLIND if self.screen_reader else "")
+        from .models import load_custom_prompt, load_system_override
+        coords_txt = COORDS[self.model.scale] + (", y first" if self.model.swap else "")
+        override = load_system_override()
+        base_policy = override if override else policy
+        system = base_policy.replace("{coords}", coords_txt) + (BLIND if self.screen_reader else "")
+        extra_inst = load_custom_prompt()
+        if extra_inst:
+            system += "\n\nAdditional user instructions:\n" + extra_inst
         want_image, failures, note, turns = self._must_see, 0, "", 0
         self._must_see = False
         told, deep = "", False        # a longer text for the next step only; think it over
@@ -2037,6 +2045,25 @@ class Agent:
                 continue
             t = self.model.timing
             self.out.tokens = (self.out.tokens[0] + t.tokens_in, self.out.tokens[1] + t.tokens_out)
+            if self.on_usage:
+                try:
+                    chat_chars = sum(len(x.words) + len(x.answer) for x in self.chat)
+                    mem_cap = int(CONFIG.get("ZERODIVE_MEMORY", "450000") or 450000)
+                    ctx_max = self.model.most or mem_cap
+                    self.on_usage({
+                        "turns": len(self.chat) + 1,
+                        "steps": self.out.calls,
+                        "first_ms": float(t.first or 0.0),
+                        "total_ms": float(t.total or 0.0),
+                        "tokens_in": int(t.tokens_in or 0),
+                        "tokens_cached": int(t.tokens_cached or 0),
+                        "tokens_out": int(t.tokens_out or 0),
+                        "sys_chars": len(system),
+                        "chat_chars": chat_chars,
+                        "ctx_max": int(ctx_max),
+                    })
+                except Exception:  # noqa: BLE001
+                    pass
             self._write(call=self.out.calls, first_word_ms=round(t.first), tokens_in=t.tokens_in, cached=t.tokens_cached,
                         tokens_out=t.tokens_out, think=think, image=bool(image), image_why=why if image else "", earlier_images=len(earlier), wrote=wrote, goal=self.goal if self._pursuing else "", app=scene.window.exe if scene.window else "")
             failures = failures + 1 if failed or not (acted or want_image or note) else 0

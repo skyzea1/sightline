@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import base64
 import difflib
+import gc
 import hashlib
 import io
 import json
+import shutil
 import queue
 import re
 import sys
@@ -548,6 +550,28 @@ class OnPC:
     def here(self) -> bool:
         return all((self.FOLDER / Path(name).name).exists() for name in self.FILES)
 
+    def loaded(self) -> bool:
+        return self._net is not None
+
+    @classmethod
+    def disk_bytes(cls) -> int:
+        if not cls.FOLDER.exists():
+            return 0
+        return sum(p.stat().st_size for p in cls.FOLDER.rglob("*") if p.is_file())
+
+    def unload(self) -> None:
+        """Release Moonshine ONNX sessions from RAM."""
+        with self._one:
+            self._net = None
+        gc.collect()
+
+    @classmethod
+    def delete_files(cls) -> int:
+        size = cls.disk_bytes()
+        if cls.FOLDER.exists():
+            shutil.rmtree(cls.FOLDER, ignore_errors=True)
+        return size
+
     def _download(self) -> None:
         import httpx
         self.FOLDER.mkdir(exist_ok=True)
@@ -634,13 +658,230 @@ class OnPC:
         return re.sub(r"\s+", " ", b"".join(letters.get(x, b"") for x in found).decode("utf-8", "ignore")).strip()
 
 
-def service(spec: str) -> Live | Careful | OnPC | None:
+
+class AssemblyAISTT:
+    """Speech-to-text via AssemblyAI (sync endpoint for universal-3-6-pro / universal-2, async v2 fallback)."""
+
+    SYNC_URL = "https://sync.assemblyai.com/transcribe"
+
+    def __init__(self, model: str):
+        self.model, self.provider, self.problem = model or "universal-3-6-pro", "assemblyai", ""
+        self.url, self.headers = address("assemblyai")
+        self.http = httpx.Client(headers=self.headers, timeout=httpx.Timeout(45, connect=10))
+
+    def check(self) -> str:
+        try:
+            r = self.http.get(f"{self.url}/transcript", params={"limit": 1}, timeout=12)
+            if r.status_code in (401, 403):
+                self.problem = "401 AssemblyAI did not accept the key"
+                return self.problem
+            if r.status_code >= 400:
+                self.problem = f"{r.status_code} {r.text[:160]}"
+                return self.problem
+            self.problem = ""
+            return ""
+        except Exception as e:  # noqa: BLE001
+            self.problem = f"{type(e).__name__}: {str(e)[:160]}"
+            return self.problem
+
+    def __call__(self, sound: np.ndarray, names: list[str] = (), wanted=lambda: True) -> str | None:
+        if not wanted():
+            return None
+        wav = _wav(sound)
+        try:
+            if self.model != "best":
+                hdrs = {"X-AAI-Model": self.model}
+                r = self.http.post(self.SYNC_URL, headers=hdrs, files={"file": ("speech.wav", wav, "audio/wav")}, timeout=30)
+                if r.status_code == 200:
+                    data = r.json()
+                    self.problem = ""
+                    return (data.get("text") or "").strip()
+                if r.status_code in (401, 403):
+                    self.problem = "401 AssemblyAI did not accept the key"
+                    return None
+            # Async v2 fallback
+            up = self.http.post(f"{self.url}/upload", content=wav, headers={"Content-Type": "application/octet-stream"}, timeout=20)
+            if up.status_code >= 400:
+                self.problem = f"{up.status_code} {up.text[:160]}"
+                return None
+            audio_url = up.json()["upload_url"]
+            body: dict = {"audio_url": audio_url}
+            if self.model in ("universal-2", "best"):
+                body["speech_model"] = "universal" if self.model == "universal-2" else "best"
+            tr = self.http.post(f"{self.url}/transcript", json=body, timeout=15)
+            if tr.status_code >= 400:
+                self.problem = f"{tr.status_code} {tr.text[:160]}"
+                return None
+            tid = tr.json()["id"]
+            deadline = time.perf_counter() + 30
+            while time.perf_counter() < deadline:
+                if not wanted():
+                    return None
+                poll = self.http.get(f"{self.url}/transcript/{tid}", timeout=10)
+                data = poll.json()
+                status = data.get("status")
+                if status == "completed":
+                    self.problem = ""
+                    return (data.get("text") or "").strip()
+                if status == "error":
+                    self.problem = str(data.get("error") or "AssemblyAI failed")[:160]
+                    return None
+                time.sleep(0.4)
+            self.problem = "AssemblyAI timed out"
+            return None
+        except Exception as e:  # noqa: BLE001
+            self.problem = f"{type(e).__name__}: {str(e)[:160]}"
+            return None
+
+
+class SpeechmaticsSTT:
+    """Speech-to-text via Speechmatics Batch API (EU1)."""
+
+    def __init__(self, model: str):
+        self.model, self.provider, self.problem = model or "enhanced", "speechmatics", ""
+        self.url, self.headers = address("speechmatics")
+        self.http = httpx.Client(headers=self.headers, timeout=httpx.Timeout(45, connect=10))
+
+    def check(self) -> str:
+        try:
+            r = self.http.get(f"{self.url}/jobs/", params={"limit": 1}, timeout=12)
+            if r.status_code in (401, 403):
+                self.problem = "401 Speechmatics did not accept the key"
+                return self.problem
+            if r.status_code >= 400:
+                self.problem = f"{r.status_code} {r.text[:160]}"
+                return self.problem
+            self.problem = ""
+            return ""
+        except Exception as e:  # noqa: BLE001
+            self.problem = f"{type(e).__name__}: {str(e)[:160]}"
+            return self.problem
+
+    def __call__(self, sound: np.ndarray, names: list[str] = (), wanted=lambda: True) -> str | None:
+        if not wanted():
+            return None
+        wav = _wav(sound)
+        op = self.model if self.model in ("enhanced", "standard") else "enhanced"
+        cfg = json.dumps({"type": "transcription", "transcription_config": {"language": "en", "operating_point": op}})
+        try:
+            r = self.http.post(f"{self.url}/jobs/", data={"config": cfg},
+                               files={"data_file": ("speech.wav", wav, "audio/wav")}, timeout=25)
+            if r.status_code >= 400:
+                self.problem = f"{r.status_code} {r.text[:160]}"
+                return None
+            jid = r.json()["id"]
+            deadline = time.perf_counter() + 30
+            while time.perf_counter() < deadline:
+                if not wanted():
+                    return None
+                st = self.http.get(f"{self.url}/jobs/{jid}", timeout=10)
+                job = (st.json() or {}).get("job") or {}
+                status = job.get("status")
+                if status == "done":
+                    tr = self.http.get(f"{self.url}/jobs/{jid}/transcript", params={"format": "txt"}, timeout=15)
+                    self.problem = ""
+                    return tr.text.strip() if tr.status_code == 200 else ""
+                if status in ("rejected", "deleted"):
+                    self.problem = f"Speechmatics job {status}"
+                    return None
+                time.sleep(0.45)
+            self.problem = "Speechmatics timed out"
+            return None
+        except Exception as e:  # noqa: BLE001
+            self.problem = f"{type(e).__name__}: {str(e)[:160]}"
+            return None
+
+
+CLOUD_VOICES: dict[str, tuple[str, str]] = {
+    "aai:aai-kyla": ("Kyla", "AssemblyAI · Woman"),
+    "aai:aai-audrey": ("Audrey", "AssemblyAI · Woman"),
+    "aai:aai-ernest": ("Ernest", "AssemblyAI · Man"),
+    "aai:aai-carrie": ("Carrie", "AssemblyAI · Woman"),
+    "aai:aai-steven": ("Steven", "AssemblyAI · Man"),
+    "sm:sarah": ("Sarah", "Speechmatics · British woman"),
+    "sm:theo": ("Theo", "Speechmatics · British man"),
+    "sm:megan": ("Megan", "Speechmatics · American woman"),
+    "sm:jack": ("Jack", "Speechmatics · British man"),
+}
+
+
+def cloud_tts_provider(voice_id: str) -> str:
+    if voice_id.startswith("aai:"):
+        return "assemblyai"
+    if voice_id.startswith("sm:"):
+        return "speechmatics"
+    return ""
+
+
+def voice_title(voice_id: str) -> str:
+    if voice_id in natural.VOICES:
+        return natural.VOICES[voice_id][0]
+    if voice_id in CLOUD_VOICES:
+        return CLOUD_VOICES[voice_id][0]
+    return "Built-in"
+
+
+def _decode_wav(raw: bytes) -> tuple[np.ndarray, int]:
+    with wave.open(io.BytesIO(raw), "rb") as w:
+        rate = w.getframerate()
+        ch = w.getnchannels()
+        sw = w.getsampwidth()
+        frames = w.readframes(w.getnframes())
+    if sw == 2:
+        arr = np.frombuffer(frames, dtype="<i2").astype("float32") / 32768.0
+    elif sw == 4:
+        arr = np.frombuffer(frames, dtype="<i4").astype("float32") / 2147483648.0
+    else:
+        arr = (np.frombuffer(frames, dtype="uint8").astype("float32") - 128.0) / 128.0
+    if ch > 1:
+        arr = arr.reshape(-1, ch).mean(axis=1)
+    return arr, rate
+
+
+def synthesize_cloud_tts(text: str, voice_id: str) -> tuple[np.ndarray, int]:
+    prov = cloud_tts_provider(voice_id)
+    vid = voice_id.partition(":")[2]
+    if prov == "assemblyai":
+        key = CONFIG.get("ASSEMBLYAI_API_KEY", "")
+        if not key:
+            raise ValueError("ASSEMBLYAI_API_KEY is not set")
+        r = httpx.post(
+            "https://tts.us.assemblyai.com/v1/speech",
+            headers={"Authorization": key, "Content-Type": "application/json"},
+            json={"text": text, "voice_id": vid, "response_format": "wav"},
+            timeout=25,
+        )
+        if r.status_code >= 400:
+            raise ValueError(f"AssemblyAI TTS {r.status_code}: {r.text[:140]}")
+        return _decode_wav(r.content)
+    if prov == "speechmatics":
+        key = CONFIG.get("SPEECHMATICS_API_KEY", "")
+        if not key:
+            raise ValueError("SPEECHMATICS_API_KEY is not set")
+        r = httpx.post(
+            f"https://preview.tts.speechmatics.com/generate/{vid}",
+            params={"output_format": "wav_16000"},
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json={"text": text},
+            timeout=25,
+        )
+        if r.status_code >= 400:
+            raise ValueError(f"Speechmatics TTS {r.status_code}: {r.text[:140]}")
+        return _decode_wav(r.content)
+    raise ValueError(f"unknown cloud voice: {voice_id}")
+
+
+def service(spec: str) -> Live | Careful | OnPC | AssemblyAISTT | SpeechmaticsSTT | None:
     """'openrouter:mistralai/voxtral-small-transcribe-3-1'. None without a model or its key."""
     if not can_hear(spec):
         return None
     if spec == PC_EARS:
         return OnPC()
     provider, _, model = spec.partition(":")
+    if provider == "assemblyai":
+        return AssemblyAISTT(model)
+    if provider == "speechmatics":
+        return SpeechmaticsSTT(model)
     return Live(model, CONFIG["OPENROUTER_API_KEY"]) if listens_live(spec) else Careful(model, provider)
 
 
@@ -649,7 +890,8 @@ def services(spec: str = "") -> dict:
     This PC listens only when it is chosen, or when nothing is: never in place of a service that does not work."""
     chosen = spec or EARS.get("model", "")
     first = service(chosen or CONFIG.get("ZERODIVE_STT", ""))
-    found = {"live": first if isinstance(first, Live) else None, "careful": first if isinstance(first, (Careful, OnPC)) else None, "backup": None}
+    found = {"live": first if isinstance(first, Live) else None,
+             "careful": first if isinstance(first, (Careful, OnPC, AssemblyAISTT, SpeechmaticsSTT)) else None, "backup": None}
     if not chosen:                       # a service chosen in the window is the only one that hears anything
         final, backup = (service(CONFIG.get(name, "")) for name in ("ZERODIVE_STT_FINAL", "ZERODIVE_STT_BACKUP"))
         found.update(careful=final or found["careful"], backup=backup)
@@ -814,6 +1056,9 @@ class Ear:
     def retire(self) -> None:
         """Another ear takes over. What was said already is still written down."""
         self.close()
+        for part in (self.careful, self.backup):
+            if part and hasattr(part, "unload"):
+                part.unload()
         self._blocks.put(False)
 
     def _words(self, line: Line, text: str, final: bool) -> None:
@@ -1171,7 +1416,7 @@ class Mouth:
         self.ear = ear
         self.enabled = True
         self.more = self.MORE
-        self.voice = voice if voice in natural.VOICES else natural.BUILT_IN
+        self.voice = voice if (voice in natural.VOICES or voice in CLOUD_VOICES) else natural.BUILT_IN
         self.natural = natural.Kokoro()
         self._lines: queue.Queue = queue.Queue()
         self._hush = threading.Event()
@@ -1184,7 +1429,7 @@ class Mouth:
 
     def prepare(self) -> None:
         """Get the natural voice ready in the background. Without it, the built-in one speaks."""
-        if self.enabled and self.voice != natural.BUILT_IN and not self.natural.ready:
+        if self.enabled and self.voice in natural.VOICES and not self.natural.ready:
             def work():
                 problem = self.natural.prepare()
                 if problem:
@@ -1226,6 +1471,10 @@ class Mouth:
 
     @staticmethod
     def _play(sound: np.ndarray, stopped) -> None:
+        Mouth._play_rate(sound, natural.RATE, stopped)
+
+    @staticmethod
+    def _play_rate(sound: np.ndarray, rate: int, stopped) -> None:
         if sys.platform == "darwin":     # afplay uses the speakers or headphones of this moment; sounddevice those of the start
             import os
             import subprocess
@@ -1235,7 +1484,7 @@ class Mouth:
                 with os.fdopen(handle, "wb") as f, wave.open(f, "wb") as w:
                     w.setnchannels(1)
                     w.setsampwidth(2)
-                    w.setframerate(natural.RATE)
+                    w.setframerate(rate)
                     w.writeframes((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
                 talk = subprocess.Popen(["/usr/bin/afplay", name])
                 while talk.poll() is None:
@@ -1249,8 +1498,8 @@ class Mouth:
                 os.unlink(name)
             return
         import sounddevice as sd
-        step = natural.RATE // 25        # 40 ms
-        with sd.OutputStream(samplerate=natural.RATE, channels=1, dtype="float32", latency=0.12) as out:
+        step = max(1, rate // 25)        # 40 ms
+        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency=0.12) as out:
             for at in range(0, len(sound), step):
                 if stopped():
                     out.abort()
@@ -1268,7 +1517,17 @@ class Mouth:
             try:
                 says = lambda whole=text: self.ear and self.ear.zerodive_says(whole)
                 rest = text
-                if self.voice != natural.BUILT_IN and self.natural.ready and natural.readable(text):
+                if self.voice in CLOUD_VOICES:
+                    try:
+                        sound, rate = synthesize_cloud_tts(text, self.voice)
+                        if not stopped():
+                            says()
+                            if len(sound):
+                                self._play_rate(sound, rate, stopped)
+                        rest = ""
+                    except Exception as e:  # noqa: BLE001 - fall back to built-in voice
+                        print("cloud voice failed:", type(e).__name__, str(e)[:120])
+                elif self.voice in natural.VOICES and self.natural.ready and natural.readable(text):
                     rest = self.natural.speak(text, self.voice, stopped, says, self._play)
                 if rest and not stopped():
                     says()

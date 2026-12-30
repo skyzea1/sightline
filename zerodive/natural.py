@@ -4,9 +4,11 @@ Words become sounds with the word list that comes with the model. What is not in
 """
 from __future__ import annotations
 
+import gc
 import hashlib
 import os
 import re
+import shutil
 import tarfile
 import threading
 import time
@@ -258,6 +260,33 @@ class Kokoro:
                     part.replace(self.FOLDER / name)     # only a complete file gets its real name
         if not self.here():
             raise ValueError("the downloaded voice is not complete")
+
+    def loaded(self) -> bool:
+        return self._net is not None
+
+    def disk_bytes(self) -> int:
+        if not self.FOLDER.exists():
+            return 0
+        return sum(p.stat().st_size for p in self.FOLDER.rglob("*") if p.is_file())
+
+    def unload(self) -> None:
+        """Release ONNX session and voice tables from RAM without deleting files on disk."""
+        with self._one:
+            self._net = None
+            self._styles = None
+            self._tokens.clear()
+            self._words.clear()
+            self._made.clear()
+            self.ready = False
+        gc.collect()
+
+    def delete_files(self) -> int:
+        """Unload from RAM and delete downloaded Kokoro model files from disk."""
+        size = self.disk_bytes()
+        self.unload()
+        if self.FOLDER.exists():
+            shutil.rmtree(self.FOLDER, ignore_errors=True)
+        return size
 
     def _load(self) -> None:
         import onnxruntime as ort

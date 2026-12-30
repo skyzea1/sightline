@@ -8,7 +8,7 @@ from tkinter import font as tkfont
 from pathlib import Path
 import sys
 
-from . import models, natural, updater
+from . import models, natural, updater, voice
 from .look import BACK, INFO, KEY, NEXT, TICK, font, on_canvas
 from .models import CONFIG, EARS, PC_EARS, PROVIDERS, SPEECH, TITLES, ModelError, Offer, provider_of
 from .system import MAC, PC, desktop
@@ -207,8 +207,11 @@ class Panel:
             self.close()
         elif self.page in ("providers", "voices", "mic", "advanced", "updates"):
             self.main()
-        elif self.page in ("custom_key", "custom_memory", "custom_url"):
+        elif self.page in ("custom_key", "custom_memory", "custom_url", "prompt_settings", "local_models"):
             self.advanced()
+        elif self.page == "key" and getattr(self, "return_to_voices", False):
+            self.return_to_voices = False
+            self.voices()
         else:
             self.providers(self.ears)
 
@@ -444,7 +447,7 @@ class Panel:
 
         def after(action):
             return lambda: (self.close(), action())
-        y = self._row(c, y, "voice", "Voice", self.voices, natural.VOICES.get(app.voice, ("Built-in",))[0], mark=NEXT)
+        y = self._row(c, y, "voice", "Voice", self.voices, voice.voice_title(app.voice), mark=NEXT)
         y = self._row(c, y, "mic", "Turn the mic off when quiet", self.mic, self._minutes(app.mic_minutes), mark=NEXT)
         y = self._row(c, y, "subtitles", "Subtitles when I ask something", lambda: (app.toggle_subtitles(), self.main()), "On" if app.subtitles else "Off")
         y = self._row(c, y, "reader", "Screen reader support", lambda: (app.toggle_screen_reader(), self.main()), "On" if app.screen_reader else "Off")
@@ -513,8 +516,10 @@ class Panel:
         mem_disp = mem_labels.get(mem, f"{int(mem)//1000}k tokens" if mem.isdigit() and int(mem) >= 1000 else f"{mem} tokens")
         y = self._row(c, y, "adv-vision", "Vision screenshots", lambda: self._cycle_env("ZERODIVE_VISION", ("auto", "always", "never"), "auto"), vision_labels.get(vis, vis),
                       info="Click to cycle: When needed (default, only sends screenshots when controls aren't enough), Always (every step, higher API cost), or Never (text UI controls only).")
-        y = self._row(c, y, "adv-prompt", "Instruction prompt", lambda: self._cycle_env("ZERODIVE_PROMPT", ("auto", "short", "full"), "auto"), prompt_labels.get(prm, prm),
-                      info="Click to cycle: Auto (short for local/small models, full for large models), Short (saves input tokens), or Full (complete instructions).")
+        has_custom = bool(models.load_custom_prompt() or models.load_system_override())
+        prm_disp = prompt_labels.get(prm, prm) + (" + Custom" if has_custom else "")
+        y = self._row(c, y, "adv-prompt", "Instruction prompt", self.prompt_settings, prm_disp, mark=NEXT,
+                      info="Click to choose Auto / Short / Full instructions, view the built-in system prompt, or write your own custom instructions.")
         y = self._row(c, y, "adv-memory", "Chat memory", self.custom_memory, mem_disp, mark=NEXT,
                       info="Click to choose a preset or type any custom token budget (e.g. 64000, 200000, 450000). Lower values reduce API cost and RAM.")
         y = self._row(c, y, "adv-backups", "Free fallback models", lambda: self._toggle_env("ZERODIVE_BACKUPS"), "On" if CONFIG.get("ZERODIVE_BACKUPS") == "1" else "Off",
@@ -529,9 +534,17 @@ class Panel:
                       info="Click to edit or clear ZERODIVE_BASE_URL for any custom OpenAI-compatible API server (e.g. https://host/v1).")
         y = self._row(c, y, "adv-custom-key", "Custom endpoint API key", self.custom_key, "Saved" if CONFIG.get("ZERODIVE_API_KEY") else "Not set", mark=NEXT,
                       info="Click to set or clear ZERODIVE_API_KEY (Bearer token) used with your custom endpoint URL.")
+        st = self.app.local_model_status()
+        tot_mb = (st["stt_disk"] + st["tts_disk"]) / (1024 * 1024)
+        in_ram = sum([st["stt_loaded"], st["tts_loaded"]])
+        loc_disp = f"{in_ram} in RAM" if in_ram else (f"{tot_mb:.0f} MB on disk" if tot_mb >= 1 else "Not downloaded")
+        y = self._row(c, y, "adv-local", "Local models (STT & TTS)", self.local_models, loc_disp, mark=NEXT,
+                      info="Inspect RAM & disk usage of local Moonshine STT and Kokoro TTS models, unload them from RAM immediately, or delete them from disk.")
+        y = self._row(c, y, "adv-stats", "Show session stats", lambda: (self.app.toggle_show_stats(), self.advanced()), "On" if self.app.show_stats else "Off",
+                      info="Click to toggle On/Off. Shows compact turns/steps, tok/s, token usage, cache hit %, and context usage ring at the bottom of the card.")
         y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT),
                       info="Opens the folder where ZeroDive saves your settings (.env, window.json), logs, and local speech/voice models.")
-        self._end(head, y, 560)
+        self._end(head, y, 600)
 
     def custom_memory(self, problem: str = "") -> None:
         """Choose a preset or enter a custom chat memory token limit."""
@@ -554,6 +567,163 @@ class Panel:
             y3 = self._row(self.body, y3, f"mem-{val}", lbl, lambda v=val: (models.unset_env("ZERODIVE_MEMORY") if v == "450000" else models.save_env("ZERODIVE_MEMORY", v), self.advanced()),
                            mark=TICK if now == val else "")
         self._end(y, y3 + self.px(4))
+
+
+    def prompt_settings(self) -> None:
+        """Choose prompt size, view the built-in system prompt, or edit custom instructions."""
+        self._begin("prompt_settings")
+        self.ears = False
+        head, c, px, y = self._title("Instruction prompt"), self.body, self.px, 0
+        now = CONFIG.get("ZERODIVE_PROMPT", "auto")
+        for val, lbl, sub in (
+            ("auto", "Auto (default)", "Short for local/small models, full for large models"),
+            ("short", "Short", "Compact prompt — saves input tokens"),
+            ("full", "Full", "Complete instructions with all rules"),
+        ):
+            y = self._row(c, y, f"prm-{val}", lbl,
+                          lambda v=val: (models.unset_env("ZERODIVE_PROMPT") if v == "auto" else models.save_env("ZERODIVE_PROMPT", v), self.prompt_settings()),
+                          under=sub, mark=TICK if now == val else "")
+        has_extra = bool(models.load_custom_prompt())
+        has_over = bool(models.load_system_override())
+        edit_sub = ("Custom instructions active" if has_extra else "No custom instructions yet") + (" · System override active" if has_over else "")
+        y = self._row(c, y, "prm-edit", "View & edit instructions", self._open_prompt_editor, mark=NEXT, under=edit_sub,
+                      info="Opens an editor window where you can read the built-in system prompt, append your own custom rules, or override the full prompt.")
+        if has_extra or has_over:
+            y = self._row(c, y, "prm-reset", "Reset custom instructions",
+                          lambda: (models.save_custom_prompt(""), models.save_system_override(""), self.prompt_settings()),
+                          under="Restores the built-in default prompt")
+        self._end(head, y + px(4), 460)
+
+    def _open_prompt_editor(self) -> None:
+        from . import agent as _agent, brief as _brief
+        if getattr(self, "_prompt_win", None) is not None:
+            try:
+                if self._prompt_win.winfo_exists():
+                    self._prompt_win.lift()
+                    self._prompt_win.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.app.root)
+        win.title("ZeroDive — Instruction Prompt Editor")
+        win.configure(bg="#202124")
+        win.geometry("760x560")
+        win.minsize(520, 380)
+        win.attributes("-topmost", True)
+        self._prompt_win = win
+
+        mode = tk.StringVar(value="custom")
+        top = tk.Frame(win, bg="#202124", padx=12, pady=10)
+        top.pack(fill="x")
+        tk.Label(top, text="Instruction Prompt Editor", bg="#202124", fg="#ffffff", font=self.fonts["bold"]).pack(side="left")
+
+        tabs = tk.Frame(win, bg="#202124", padx=12)
+        tabs.pack(fill="x")
+        info_lbl = tk.Label(win, text="", bg="#202124", fg="#9aa0a6", font=self.fonts["small"], anchor="w", justify="left", wraplength=720)
+        info_lbl.pack(fill="x", padx=12, pady=(4, 6))
+
+        body = tk.Frame(win, bg="#202124", padx=12)
+        body.pack(fill="both", expand=True)
+        sb = tk.Scrollbar(body)
+        sb.pack(side="right", fill="y")
+        txt = tk.Text(body, bg="#2b2d30", fg="#e8eaed", insertbackground="#ffffff", relief="flat",
+                      font=("Consolas", 10), wrap="word", undo=True, yscrollcommand=sb.set, padx=10, pady=8)
+        txt.pack(side="left", fill="both", expand=True)
+        sb.configure(command=txt.yview)
+
+        status_lbl = tk.Label(win, text="", bg="#202124", fg="#81c995", font=self.fonts["small"], anchor="w")
+        status_lbl.pack(fill="x", padx=12, pady=(4, 0))
+
+        def load_tab(which: str) -> None:
+            mode.set(which)
+            b_cust.configure(bg=BLUE if which == "custom" else "#3c4043", fg=DARK if which == "custom" else "#e8eaed")
+            b_sys.configure(bg=BLUE if which == "system" else "#3c4043", fg=DARK if which == "system" else "#e8eaed")
+            txt.delete("1.0", "end")
+            if which == "custom":
+                info_lbl.configure(text="Custom instructions appended to the end of ZeroDive's built-in prompt (safe to edit, survives updates). Leave blank to disable.")
+                txt.insert("1.0", models.load_custom_prompt())
+            else:
+                over = models.load_system_override()
+                info_lbl.configure(text="Full built-in system prompt (keep {coords} placeholder intact). Saving here overrides the default prompt; click Reset to restore default.")
+                default_txt = _brief.SYSTEM if CONFIG.get("ZERODIVE_PROMPT") == "short" else _agent.SYSTEM
+                txt.insert("1.0", over or default_txt)
+            status_lbl.configure(text="")
+
+        b_cust = tk.Button(tabs, text="Custom instructions (appended)", bd=0, padx=10, pady=5, cursor="hand2",
+                           font=self.fonts["small"], command=lambda: load_tab("custom"))
+        b_sys = tk.Button(tabs, text="Full system prompt (view / override)", bd=0, padx=10, pady=5, cursor="hand2",
+                          font=self.fonts["small"], command=lambda: load_tab("system"))
+        b_cust.pack(side="left", padx=(0, 8))
+        b_sys.pack(side="left")
+
+        btns = tk.Frame(win, bg="#202124", padx=12, pady=10)
+        btns.pack(fill="x")
+
+        def do_save():
+            val = txt.get("1.0", "end").strip()
+            if mode.get() == "custom":
+                models.save_custom_prompt(val)
+                status_lbl.configure(text="Saved custom instructions." if val else "Cleared custom instructions.", fg="#81c995")
+            else:
+                default_txt = (_brief.SYSTEM if CONFIG.get("ZERODIVE_PROMPT") == "short" else _agent.SYSTEM).strip()
+                if not val or val == default_txt:
+                    models.save_system_override("")
+                    status_lbl.configure(text="Using default built-in system prompt.", fg="#81c995")
+                else:
+                    models.save_system_override(val)
+                    status_lbl.configure(text="Saved full system prompt override.", fg="#81c995")
+            if self.shown and self.page == "prompt_settings":
+                self.prompt_settings()
+
+        def do_reset():
+            if mode.get() == "custom":
+                models.save_custom_prompt("")
+                load_tab("custom")
+                status_lbl.configure(text="Cleared custom instructions.", fg="#81c995")
+            else:
+                models.save_system_override("")
+                load_tab("system")
+                status_lbl.configure(text="Restored built-in default system prompt.", fg="#81c995")
+            if self.shown and self.page == "prompt_settings":
+                self.prompt_settings()
+
+        tk.Button(btns, text="Save", bg=BLUE, fg=DARK, bd=0, padx=16, pady=6, cursor="hand2", font=self.fonts["bold"], command=do_save).pack(side="right")
+        tk.Button(btns, text="Close", bg="#3c4043", fg="#e8eaed", bd=0, padx=14, pady=6, cursor="hand2", font=self.fonts["small"], command=win.destroy).pack(side="right", padx=(0, 8))
+        tk.Button(btns, text="Reset to default", bg="#5a3636", fg="#ffd2d2", bd=0, padx=12, pady=6, cursor="hand2", font=self.fonts["small"], command=do_reset).pack(side="left")
+        load_tab("custom")
+
+    def local_models(self, note: str = "") -> None:
+        """View RAM/disk usage of local Moonshine STT and Kokoro TTS, unload from RAM, or delete from disk."""
+        self._begin("local_models")
+        self.ears = False
+        head, c, px, y = self._title("Local models (STT & TTS)"), self.body, self.px, 0
+        st = self.app.local_model_status()
+        stt_mb = st["stt_disk"] / (1024 * 1024)
+        tts_mb = st["tts_disk"] / (1024 * 1024)
+        stt_state = ("In RAM · " if st["stt_loaded"] else "") + (f"{stt_mb:.1f} MB on disk" if st["stt_disk"] else "Not downloaded")
+        tts_state = ("In RAM · " if st["tts_loaded"] else "") + (f"{tts_mb:.1f} MB on disk" if st["tts_disk"] else "Not downloaded")
+        y = self._row(c, y, "lm-stt-unload", "Moonshine Tiny (Local STT)",
+                      lambda: (self.app.unload_local_model("stt"), self.local_models("Unloaded Moonshine STT from RAM.")),
+                      "Unload RAM" if st["stt_loaded"] else "Idle", under=stt_state,
+                      info="Local on-PC speech recognition (~28 MB on disk). Automatically unloads from RAM when you switch Transcription to an API provider.")
+        if st["stt_disk"]:
+            y = self._row(c, y, "lm-stt-del", "Delete Moonshine files from disk",
+                          lambda: self.local_models(f"Deleted {self.app.delete_local_model('stt') / (1024*1024):.1f} MB (Moonshine STT)."),
+                          under="Re-downloads automatically if you pick This PC again")
+        y = self._row(c, y, "lm-tts-unload", "Kokoro (Local TTS voice)",
+                      lambda: (self.app.unload_local_model("tts"), self.local_models("Unloaded Kokoro TTS from RAM.")),
+                      "Unload RAM" if st["tts_loaded"] else "Idle", under=tts_state,
+                      info="Local neural voices (~110 MB on disk). Automatically unloads from RAM when you switch Voice to Built-in or a Cloud TTS voice.")
+        if st["tts_disk"]:
+            y = self._row(c, y, "lm-tts-del", "Delete Kokoro files from disk",
+                          lambda: self.local_models(f"Deleted {self.app.delete_local_model('tts') / (1024*1024):.1f} MB (Kokoro TTS)."),
+                          under="Switches Voice to Built-in if Kokoro was active")
+        y = self._row(c, y, "lm-trim", "Trim app RAM now",
+                      lambda: (self.app.unload_local_model("all"), self.local_models("Unloaded local models and trimmed RAM.")),
+                      under="Releases unused ONNX & Python working-set memory")
+        msg = note or "Switching Transcription or Voice to an API / Built-in automatically unloads local ONNX models from RAM."
+        item = c.create_text(px(14), y + px(6), anchor="nw", width=self.wide - px(28), font=self.fonts["small"], fill=FAINT, text=msg)
+        self._end(head, c.bbox(item)[3] + px(8), 480)
 
     def custom_url(self, problem: str = "") -> None:
         """Edit or clear ZERODIVE_BASE_URL for custom OpenAI-compatible endpoints."""
@@ -696,15 +866,33 @@ class Panel:
         self._end(head, c.bbox(item)[3] + px(8), 420)
 
     def voices(self) -> None:
-        """Who speaks the answers. A click chooses one and lets it speak."""
+        """Who speaks the answers: Built-in, Cloud API (AssemblyAI / Speechmatics), or Local Kokoro."""
         self._begin("voices")
         self.ears = False
+        self.return_to_voices = False
         head, c, px, y = self._title("Voice"), self.body, self.px, 0
-        for name, (title, kind) in {**natural.VOICES, natural.BUILT_IN: ("Built-in", "macOS" if MAC else "Windows")}.items():
-            y = self._row(c, y, f"v-{name}", title, lambda n=name: self._try_voice(n), kind, mark=TICK if name == self.app.voice else "")
+        # Built-in (zero RAM)
+        y = self._row(c, y, f"v-{natural.BUILT_IN}", "Built-in", lambda: self._try_voice(natural.BUILT_IN),
+                      ("macOS" if MAC else "Windows") + " · 0 RAM", mark=TICK if self.app.voice == natural.BUILT_IN else "")
+        # Cloud API voices (AssemblyAI & Speechmatics)
+        for name, (title, kind) in voice.CLOUD_VOICES.items():
+            prov = voice.cloud_tts_provider(name)
+            has = self._has_key(prov)
+            def pick_cloud(n=name, p=prov, h=has):
+                if h:
+                    self._try_voice(n)
+                else:
+                    self.return_to_voices = True
+                    self.key(p)
+            y = self._row(c, y, f"v-{name}", title, pick_cloud, kind if has else f"{kind} (Add key)",
+                          mark=TICK if name == self.app.voice else ("" if has else NEXT))
+        # Local Kokoro neural voices
+        for name, (title, kind) in natural.VOICES.items():
+            y = self._row(c, y, f"v-{name}", title, lambda n=name: self._try_voice(n), f"{kind} · Local",
+                          mark=TICK if name == self.app.voice else "")
         item = c.create_text(px(14), y + px(6), anchor="nw", width=self.wide - px(28), font=self.fonts["small"], fill=BAD if self.voice_bad else FAINT,
-                             text=self.voice_note or f"Free. The words are spoken on this {PC} and go nowhere.")
-        self._end(head, c.bbox(item)[3] + px(8), 420)
+                             text=self.voice_note or "Switching to Built-in or Cloud TTS automatically unloads local Kokoro from RAM.")
+        self._end(head, c.bbox(item)[3] + px(8), 460)
 
     def _try_voice(self, name: str) -> None:
         if self.trying:
@@ -898,7 +1086,11 @@ class Panel:
                 return self.key(self.provider, f"That could not be saved: {e}.")
             self.offers.pop((False, self.provider), None)
             self.offers.pop((True, self.provider), None)
-            self.models(self.provider)
+            if getattr(self, "return_to_voices", False):
+                self.return_to_voices = False
+                self.voices()
+            else:
+                self.models(self.provider)
 
     def choose(self, offer: Offer) -> None:
         old = self.app.model

@@ -227,6 +227,13 @@ class App:
         self.text = tk.Text(self.card, bg=BG, fg=INK, relief="flat", font=font(px(14)), wrap="word", state="disabled",
                             highlightthickness=0, bd=0, padx=px(8), pady=px(3), spacing3=px(4), cursor="hand2", height=1, takefocus=0)
         self.text.pack(side="top", fill="both", expand=True)
+        self.show_stats = CONFIG.get("ZERODIVE_SHOW_STATS", "1") != "0"
+        self.stats = self._fresh_stats()
+        self.stats_high = px(24)
+        self.stats_bar = tk.Canvas(self.card, bg="#262626", height=self.stats_high, highlightthickness=0, bd=0)
+        self._stats_pop = None
+        self._stats_hover = ""
+        self.stats_bar.bind("<Leave>", lambda _e: self._hide_stats_pop())
         self.text.tag_configure("you", foreground="#bdbdbd")
         self.text.tag_configure("zerodive", foreground=INK)
         self.text.tag_configure("step", foreground="#bdbdbd", font=font(px(12)), spacing3=0)
@@ -488,10 +495,16 @@ class App:
         """Always there, also during a task or a question. Those wait until the settings are closed."""
         self.panel.toggle()
 
+    def _stats_visible(self) -> bool:
+        return bool(self.show_stats and self.waiting != "confirm")
+
     def _show_part(self) -> None:
         """What the card holds: the settings, a request for permission, or the chat."""
-        for part in (self.panel.frame, self.permit, self.text):
+        for part in (self.panel.frame, self.permit, self.text, self.stats_bar):
             part.pack_forget()
+        if self._stats_visible():
+            self.stats_bar.pack(side="bottom", fill="x")
+            self._draw_stats_bar()
         part = self.panel.frame if self.panel.shown else self.permit if self.waiting == "confirm" else self.text
         part.pack(side="top", fill="both", expand=True)
         if hasattr(self, "_grip_l"):
@@ -533,6 +546,8 @@ class App:
         self.card_wide = clamped
         inner = self.card_wide - 2 * round(7 * self.unit)
         self.panel.resize(inner)
+        if self._stats_visible():
+            self._draw_stats_bar()
         if not self.panel.shown:
             self._fit()
         self._grip_l.lift()
@@ -733,10 +748,26 @@ class App:
     def try_voice(self, voice: str, progress, done) -> None:
         """Speak with this voice from now on, and let the user hear it. One that does not work changes nothing."""
         def work():
-            from .voice import Mouth
-            title, _ = natural.VOICES.get(voice, ("The built-in voice", ""))
+            from .voice import CLOUD_VOICES, Mouth, cloud_tts_provider, synthesize_cloud_tts
+            if voice in natural.VOICES:
+                title = natural.VOICES[voice][0]
+            elif voice in CLOUD_VOICES:
+                title = CLOUD_VOICES[voice][0]
+            else:
+                title = "The built-in voice"
             mouth = self.mouth or Mouth(None, self.voice)
-            problem = "" if voice == natural.BUILT_IN else mouth.natural.prepare(lambda words: self.ui.put(lambda: progress(words)))
+            problem = ""
+            if voice in natural.VOICES:
+                problem = mouth.natural.prepare(lambda words: self.ui.put(lambda: progress(words)))
+            elif voice in CLOUD_VOICES:
+                try:
+                    synthesize_cloud_tts("Hi.", voice)
+                except Exception as e:  # noqa: BLE001
+                    problem = str(e)[:160]
+            if not problem and voice not in natural.VOICES and mouth.natural.loaded():
+                mouth.natural.unload()
+                if hasattr(desktop, "trim_memory"):
+                    desktop.trim_memory()
 
             def show():
                 if problem:
@@ -779,6 +810,8 @@ class App:
                     old, on = self.ear, self.ear.on if self.ear else self.want_voice and self.want_listen
                     if old:
                         old.retire()
+                        if hasattr(desktop, "trim_memory"):
+                            desktop.trim_memory()
                     EARS.clear()
                     EARS.update(model=spec, title=title)
                     self._save(ears=dict(EARS))
@@ -858,8 +891,9 @@ class App:
     def _fit(self) -> None:
         """Make the card as high as what it shows, or fold it away."""
         shown = self.card_high > 0
+        extra_stats = self.stats_high if self._stats_visible() else 0
         if self.panel.shown:
-            self.card_high = self.panel.high + 2 * round(7 * self.unit)
+            self.card_high = self.panel.high + extra_stats + 2 * round(7 * self.unit)
         elif self.waiting == "confirm":
             self.card_high = self.permit_high + 2 * round(7 * self.unit)
         elif self.said and (self.opened or self.waiting or time.perf_counter() < self.show_until):
@@ -869,7 +903,7 @@ class App:
                 self.card.update_idletasks()
             tall = self.text.count("1.0", "end", "update", "ypixels") or 0
             tall = (tall[0] if isinstance(tall, tuple) else tall) + round(22 * u)
-            self.card_high = min(tall, round((420 if self.opened or any(kind == "text" for kind, _ in self._shown()) else 190) * u))
+            self.card_high = min(tall, round((420 if self.opened or any(kind == "text" for kind, _ in self._shown()) else 190) * u)) + extra_stats
         else:
             self.card_high = 0
         self._place()
@@ -878,6 +912,7 @@ class App:
                 self.card.deiconify()
                 self._stack()
             else:
+                self._hide_stats_pop()
                 self.card.withdraw()
 
     def _shown(self) -> list[tuple[str, str]]:
@@ -1459,7 +1494,228 @@ class App:
             self.mouth.hush()
         self.jobs.put(FORGET)                      # on the agent's own thread, once the task has ended
         self.said.clear()
+        self.stats = self._fresh_stats()
+        if self._stats_visible():
+            self._draw_stats_bar()
         self._add("step", "New chat.", False)
+
+
+    # --- session stats footer & local model memory controls ---------------------------------
+    @staticmethod
+    def _fresh_stats() -> dict:
+        return {
+            "turns": 0, "steps": 0, "llm_ms": 0.0, "ttft_sum": 0.0, "ttft_n": 0,
+            "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0,
+            "last_in": 0, "sys_tok": 0, "screen_tok": 0, "chat_tok": 0, "ctx_max": 450000,
+        }
+
+    @staticmethod
+    def _fmt_tok(n: int) -> str:
+        if n >= 1_000_000:
+            return f"{n / 1_000_000:.1f}M"
+        if n >= 1000:
+            return f"{n / 1000:.1f}K" if n < 100_000 else f"{round(n / 1000)}K"
+        return str(n)
+
+    def _record_usage(self, d: dict) -> None:
+        s = self.stats
+        s["turns"] = max(s["turns"], int(d.get("turns", 0)))
+        s["steps"] += 1
+        s["llm_ms"] += float(d.get("total_ms", 0.0))
+        if d.get("first_ms", 0.0) > 0:
+            s["ttft_sum"] += float(d["first_ms"])
+            s["ttft_n"] += 1
+        tin = int(d.get("tokens_in", 0))
+        tc = int(d.get("tokens_cached", 0))
+        tout = int(d.get("tokens_out", 0))
+        s["tokens_in"] += tin
+        s["tokens_cached"] += tc
+        s["tokens_out"] += tout
+        s["last_in"] = tin
+        s["ctx_max"] = max(1, int(d.get("ctx_max", s["ctx_max"])))
+        sys_est = max(0, int(d.get("sys_chars", 0)) // 4)
+        chat_est = max(0, int(d.get("chat_chars", 0)) // 4)
+        if tin > 0:
+            s["sys_tok"] = min(tin, sys_est)
+            s["chat_tok"] = min(max(0, tin - s["sys_tok"]), chat_est)
+            s["screen_tok"] = max(0, tin - s["sys_tok"] - s["chat_tok"])
+        if self._stats_visible():
+            self._draw_stats_bar()
+
+    def _draw_stats_bar(self) -> None:
+        c = self.stats_bar
+        u = self.unit
+        px = lambda n: round(n * u)
+        w = max(px(280), self.card_wide - 2 * px(7))
+        h = self.stats_high
+        c.configure(width=w, height=h)
+        c.delete("all")
+        c.create_line(0, 0, w, 0, fill="#3c3c3c")
+        s = self.stats
+        tps = (s["tokens_out"] / (s["llm_ms"] / 1000.0)) if s["llm_ms"] > 50 and s["tokens_out"] > 0 else 0.0
+        total_tok = s["tokens_in"] + s["tokens_out"]
+        cache_pct = round(100 * s["tokens_cached"] / s["tokens_in"]) if s["tokens_in"] > 0 else 0
+        ctx_pct = min(100, round(100 * s["last_in"] / s["ctx_max"])) if s["ctx_max"] > 0 else 0
+        left_txt = f"{s['turns']}t {s['steps']}s · {round(tps)} tok/s" if s["steps"] else "0t 0s · -- tok/s"
+        mid_txt = f"{self._fmt_tok(total_tok)} tok · {cache_pct}%"
+        right_txt = f"{ctx_pct}%"
+        sf = font(px(10))
+        cy = h // 2 + 1
+        # Left zone: Session statistics
+        c.create_arc(px(8), cy - px(5), px(18), cy + px(5), start=0, extent=180, style="arc", outline="#9aa0a6", width=1.4, tags="st-perf")
+        c.create_line(px(13), cy, px(16), cy - px(3), fill="#9aa0a6", width=1.4, tags="st-perf")
+        t1 = c.create_text(px(22), cy, anchor="w", text=left_txt, fill="#b8b8b8", font=sf, tags="st-perf")
+        # Middle zone: Token usage
+        mx = max(c.bbox(t1)[2] + px(12), w // 2 - px(38))
+        c.create_oval(mx, cy - px(4), mx + px(8), cy - px(1), outline="#9aa0a6", width=1.1, tags="st-tok")
+        c.create_arc(mx, cy - px(1), mx + px(8), cy + px(3), start=180, extent=180, style="arc", outline="#9aa0a6", width=1.1, tags="st-tok")
+        c.create_text(mx + px(12), cy, anchor="w", text=mid_txt, fill="#b8b8b8", font=sf, tags="st-tok")
+        # Right zone: Context ring + %
+        rx = w - px(8)
+        t3 = c.create_text(rx, cy, anchor="e", text=right_txt, fill="#b8b8b8", font=sf, tags="st-ctx")
+        ring_r = px(5)
+        ring_cx = c.bbox(t3)[0] - px(8)
+        c.create_oval(ring_cx - ring_r, cy - ring_r, ring_cx + ring_r, cy + ring_r, outline="#4a4a4a", width=max(1.5, u * 1.8), tags="st-ctx")
+        if ctx_pct > 0:
+            ring_col = "#7ec3ff" if ctx_pct < 70 else "#f6c177" if ctx_pct < 90 else "#ff8a8a"
+            c.create_arc(ring_cx - ring_r, cy - ring_r, ring_cx + ring_r, cy + ring_r,
+                         start=90, extent=-max(6, round(3.6 * ctx_pct)), style="arc", outline=ring_col, width=max(1.8, u * 2.0), tags="st-ctx")
+        # Invisible hit rects for smooth hover
+        b1, b3 = c.bbox("st-perf"), c.bbox("st-ctx")
+        c.create_rectangle(0, 0, (b1[2] if b1 else w // 3) + px(6), h, fill="", outline="", tags="st-perf")
+        c.create_rectangle((b1[2] if b1 else w // 3) + px(6), 0, (b3[0] if b3 else w - px(54)) - px(6), h, fill="", outline="", tags="st-tok")
+        c.create_rectangle((b3[0] if b3 else w - px(54)) - px(6), 0, w, h, fill="", outline="", tags="st-ctx")
+        for tag, kind in (("st-perf", "perf"), ("st-tok", "tok"), ("st-ctx", "ctx")):
+            c.tag_bind(tag, "<Enter>", lambda e, k=kind: self._show_stats_pop(k, e.x_root, e.y_root))
+            c.tag_bind(tag, "<Leave>", lambda _e: self._hide_stats_pop())
+
+    def _hide_stats_pop(self) -> None:
+        self._stats_hover = ""
+        if self._stats_pop is not None:
+            try:
+                self._stats_pop.destroy()
+            except tk.TclError:
+                pass
+            self._stats_pop = None
+
+    def _show_stats_pop(self, kind: str, rx: int, ry: int) -> None:
+        if self._stats_hover == kind and self._stats_pop is not None:
+            return
+        self._hide_stats_pop()
+        self._stats_hover = kind
+        s = self.stats
+        u = self.unit
+        px = lambda n: round(n * u)
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#202124")
+        box = tk.Frame(win, bg="#202124", highlightbackground="#4a4d52", highlightthickness=1, padx=px(10), pady=px(8))
+        box.pack()
+        hdr_f, lbl_f, val_f = font(px(11), True), font(px(10)), font(px(10), True)
+
+        def row(k: str, v: str, col: str = "#e8eaed"):
+            f = tk.Frame(box, bg="#202124")
+            f.pack(fill="x", pady=px(1))
+            tk.Label(f, text=k, bg="#202124", fg="#9aa0a6", font=lbl_f, anchor="w").pack(side="left", padx=(0, px(16)))
+            tk.Label(f, text=v, bg="#202124", fg=col, font=val_f, anchor="e").pack(side="right")
+
+        if kind == "perf":
+            tk.Label(box, text="Session statistics", bg="#202124", fg="#ffffff", font=hdr_f, anchor="w").pack(fill="x", pady=(0, px(4)))
+            llm_s = s["llm_ms"] / 1000.0
+            avg_ttft = (s["ttft_sum"] / s["ttft_n"] / 1000.0) if s["ttft_n"] else 0.0
+            tps = (s["tokens_out"] / llm_s) if llm_s > 0.05 and s["tokens_out"] > 0 else 0.0
+            row("Turns / steps", f"{s['turns']} turns · {s['steps']} steps")
+            row("LLM time", f"{llm_s:.1f}s")
+            row("Avg TTFT", f"{avg_ttft:.2f}s" if s["ttft_n"] else "--")
+            row("Speed", f"{round(tps)} tok/s" if tps else "--")
+        elif kind == "tok":
+            tk.Label(box, text="Token usage", bg="#202124", fg="#ffffff", font=hdr_f, anchor="w").pack(fill="x", pady=(0, px(4)))
+            uncached = max(0, s["tokens_in"] - s["tokens_cached"])
+            hit = round(100 * s["tokens_cached"] / s["tokens_in"]) if s["tokens_in"] else 0
+            row("Cache hit", f"{hit}%", "#8be9fd" if hit >= 30 else "#e8eaed")
+            row("Uncached input", self._fmt_tok(uncached))
+            row("Cached input", self._fmt_tok(s["tokens_cached"]))
+            row("Output", self._fmt_tok(s["tokens_out"]))
+            row("Total", self._fmt_tok(s["tokens_in"] + s["tokens_out"]))
+        else:
+            tk.Label(box, text="Context used", bg="#202124", fg="#ffffff", font=hdr_f, anchor="w").pack(fill="x", pady=(0, px(4)))
+            pct = min(100, round(100 * s["last_in"] / s["ctx_max"])) if s["ctx_max"] else 0
+            tk.Label(box, text=f"{self._fmt_tok(s['last_in'])} / {self._fmt_tok(s['ctx_max'])} tokens ({pct}%)",
+                     bg="#202124", fg="#d2d6dc", font=lbl_f, anchor="w").pack(fill="x", pady=(0, px(5)))
+            bw = px(200)
+            bar = tk.Canvas(box, width=bw, height=px(7), bg="#35373b", highlightthickness=0, bd=0)
+            bar.pack(fill="x", pady=(0, px(6)))
+            x0 = 0
+            for val, col in ((s["sys_tok"], "#82b1ff"), (s["screen_tok"], "#f6c177"), (s["chat_tok"], "#81c995")):
+                seg = round(bw * val / s["ctx_max"]) if s["ctx_max"] else 0
+                if seg > 0:
+                    bar.create_rectangle(x0, 0, min(bw, x0 + seg), px(7), fill=col, outline="")
+                    x0 += seg
+            row("System prompt", self._fmt_tok(s["sys_tok"]), "#82b1ff")
+            row("Screen & controls", self._fmt_tok(s["screen_tok"]), "#f6c177")
+            row("Chat & memory", self._fmt_tok(s["chat_tok"]), "#81c995")
+        win.update_idletasks()
+        pw, ph = win.winfo_reqwidth(), win.winfo_reqheight()
+        screen = desktop.monitor_rect(rx, ry)
+        px_x = min(max(rx - pw // 2, screen[0] + px(6)), max(screen[0] + px(6), screen[2] - pw - px(6)))
+        bar_y = self.stats_bar.winfo_rooty()
+        px_y = bar_y - ph - px(6)
+        if px_y < screen[1] + px(6):
+            px_y = bar_y + self.stats_high + px(6)
+        win.geometry(f"+{px_x}+{px_y}")
+        self._stats_pop = win
+
+    def toggle_show_stats(self) -> None:
+        self.show_stats = not self.show_stats
+        if self.show_stats:
+            models.unset_env("ZERODIVE_SHOW_STATS")
+        else:
+            models.save_env("ZERODIVE_SHOW_STATS", "0")
+            self._hide_stats_pop()
+        self._show_part()
+        self._fit()
+
+    def local_model_status(self) -> dict:
+        from .voice import OnPC
+        stt_loaded = bool(self.ear and isinstance(self.ear.careful, OnPC) and self.ear.careful.loaded())
+        tts_loaded = bool(self.mouth and self.mouth.natural.loaded())
+        tts_disk = self.mouth.natural.disk_bytes() if self.mouth else natural.Kokoro().disk_bytes()
+        return {
+            "stt_loaded": stt_loaded,
+            "stt_disk": OnPC.disk_bytes(),
+            "tts_loaded": tts_loaded,
+            "tts_disk": tts_disk,
+        }
+
+    def unload_local_model(self, kind: str) -> None:
+        from .voice import OnPC
+        if kind in ("stt", "all") and self.ear:
+            for part in (self.ear.careful, self.ear.backup):
+                if isinstance(part, OnPC):
+                    part.unload()
+        if kind in ("tts", "all") and self.mouth:
+            self.mouth.natural.unload()
+        if hasattr(desktop, "trim_memory"):
+            desktop.trim_memory()
+
+    def delete_local_model(self, kind: str) -> int:
+        from .voice import OnPC
+        freed = 0
+        if kind == "stt":
+            self.unload_local_model("stt")
+            freed = OnPC.delete_files()
+        elif kind == "tts":
+            if self.voice in natural.VOICES:
+                self.voice = natural.BUILT_IN
+                if self.mouth:
+                    self.mouth.voice = natural.BUILT_IN
+                self._save(voice=natural.BUILT_IN)
+            self.unload_local_model("tts")
+            freed = (self.mouth.natural if self.mouth else natural.Kokoro()).delete_files()
+        if hasattr(desktop, "trim_memory"):
+            desktop.trim_memory()
+        return freed
 
     def toggle_mic(self) -> None:
         if not self.ear:
@@ -1621,6 +1877,7 @@ class App:
         self.agent.runner.on_timer = self._timer
         self.agent.write_out = self._write_out
         self.agent.on_ignore, self.agent.screen_reader = self._ignored, self.screen_reader
+        self.agent.on_usage = lambda info: self.ui.put(lambda d=info: self._record_usage(d))
         self.agent.newer = lambda: self.closing or bool(self.interrupted) or any(self._is_request(job) for job in list(self.jobs.queue))
         self.agent.halted = lambda: self.halted
         self.overlay, self.eyes = overlay, eyes
