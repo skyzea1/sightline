@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from . import ink
+from . import bg_win, ink
 from .system import desktop
 
 Rect = desktop.Rect
@@ -91,7 +91,9 @@ class _Painter:
         self.glow_started: float = 0.0
         self.trail: list[tuple] = []     # where Sightline moved the pointer: x, y, when
         self.shown = False
-        self.moving = False              # an animation is going on
+        self.moving = False
+        self.glow_only = False              # fast animation (cursor glide / ripple)
+        self.glow_only = False           # slow breathing glow (low FPS to keep dwm.exe GPU < 3%)
 
     def _plan(self, d: Drawing, taken: list[Rect], number: int):
         """Everything a drawing consists of: its strokes, its words and where they go."""
@@ -207,6 +209,8 @@ class _Painter:
                 self.ghost = None
             else:
                 alpha = 1.0 if now < fade_at else max(0.0, 1.0 - (now - fade_at) / 0.28)
+                if self.glow_hwnd and bg_win.is_point_occluded(self.glow_hwnd, int(gx), int(gy), desktop.OWN_PIDS):
+                    alpha = 0.0
                 gkind, grect, glabel = g["kind"], g["rect"], g["label"]
                 accent = 0x38BDF8 if gkind == "click" else 0xA78BFA
                 body_col = 0xC084FC if gkind == "click" else 0x818CF8
@@ -255,16 +259,17 @@ class _Painter:
                     c.stroke_round(pill_rect, accent, int(70 * alpha), 3.6 * u, rad_p)
                     c.stroke_round(pill_rect, accent, int(235 * alpha), 1.4 * u, rad_p)
                     c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xFFFFFF, alpha)
-                self.moving = True
+                if alpha > 0.01 and (arrived < 0.62 or g["fade_at"]):
+                    self.moving = True
         if self.glow_hwnd:
             if not desktop.exists(self.glow_hwnd):
                 self.glow_hwnd = 0
             elif desktop.shown(self.glow_hwnd):
                 gl, gt, gr, gb = desktop.frame_rect(self.glow_hwnd)
-                if gr - gl > 40 and gb - gt > 40:
-                    pulse = 0.55 + 0.45 * math.sin((now - self.glow_started) * 2.8)
+                if gr - gl > 40 and gb - gt > 40 and not bg_win.is_window_occluded(self.glow_hwnd, (gl, gt, gr, gb), desktop.OWN_PIDS):
+                    pulse = 0.58 + 0.42 * math.sin((now - self.glow_started) * 2.2)
                     # Blend sleek cyan (#38BDF8) <-> violet (#A78BFA) along the breathing cycle
-                    mix = 0.5 + 0.5 * math.sin((now - self.glow_started) * 1.4)
+                    mix = 0.5 + 0.5 * math.sin((now - self.glow_started) * 1.1)
                     rr = round(0x38 + (0xA7 - 0x38) * mix)
                     gg = round(0xBD + (0x8B - 0xBD) * mix)
                     bb = round(0xF8 + (0xFA - 0xF8) * mix)
@@ -275,7 +280,7 @@ class _Painter:
                     c.stroke_round(outer, glow_col, int(52 * pulse), 6.0 * u, rad_g + 2.0 * u)
                     c.stroke_round(inner, glow_col, int(130 * pulse), 3.0 * u, rad_g)
                     c.stroke_round(inner, 0xE0F2FE if mix < 0.5 else 0xEDE9FE, int(205 * pulse), 1.4 * u, rad_g)
-                    self.moving = True
+                    self.glow_only = True
         wanted = bool(self.items or self.ripple or self.trail or self.ghost or self.glow_hwnd)
         if wanted or self.shown:
             c.show()
@@ -336,8 +341,10 @@ def _overlay(conn) -> None:
     conn.send(painter.canvas.hwnd)
     while True:
         try:
-            dirty = painter.moving
-            if conn.poll(0.012 if painter.moving else 0.25):
+            # Fast ~45fps ONLY during brief 0.25s ghost glide/ripple; throttle Window Glow to ~7fps (0.14s) to keep dwm.exe GPU < 3%!
+            wait_s = 0.022 if painter.moving else (0.14 if painter.glow_only else 0.30)
+            dirty = painter.moving or painter.glow_only
+            if conn.poll(wait_s):
                 while conn.poll():
                     kind, value = conn.recv()
                     if kind == "quit":

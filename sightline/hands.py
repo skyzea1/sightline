@@ -116,12 +116,16 @@ class Hands:
             if not self._armed or self._stop.is_set():
                 continue
             esc = keys.esc_down()
-            if esc and self.hold() and desktop.pid_of(desktop.foreground()) in desktop.OWN_PIDS:
+            own_front = desktop.pid_of(desktop.foreground()) in desktop.OWN_PIDS
+            if esc and self.hold() and own_front:
                 self._their_esc = True           # it goes back or closes the settings, and does not stop the task
             elif not esc:
                 self._their_esc = False
+            # While multitasking in another app, require Shift+Esc so normal Esc in other apps never kills Sightline
+            shift = getattr(keys, "shift_down", lambda: True)()
             if esc and not self._their_esc and time.perf_counter() - self._own_esc > 0.3:
-                self.stop("you pressed Esc")
+                if own_front or shift:
+                    self.stop("you pressed Shift+Esc" if not own_front else "you pressed Esc")
                 continue
             if not self._lock.acquire(blocking=False):
                 continue  # we are using the mouse right now

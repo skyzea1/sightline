@@ -165,6 +165,10 @@ def esc_down() -> bool:
     return bool(win32.user32.GetAsyncKeyState(0x1B) & 0x8001)
 
 
+def shift_down() -> bool:
+    return bool(win32.user32.GetAsyncKeyState(0x10) & 0x8000)
+
+
 def left_down() -> bool:
     return bool(win32.user32.GetAsyncKeyState(0x02 if swapped() else 0x01) & 0x8001)      # it tells about the real buttons
 

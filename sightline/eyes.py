@@ -476,6 +476,8 @@ class Screen:
     def _blank(self, img: np.ndarray, rect: desktop.Rect) -> np.ndarray:
         """Grey out our own bar. Screen recorders see it, but Sightline must not read it or take its animation for a change."""
         copied = False
+        if not rect or len(rect) < 4 or img is None:
+            return img
         for l, t, r, b in self.covered():
             l, t = max(l - rect[0], 0), max(t - rect[1], 0)
             r, b = min(r - rect[0], img.shape[1]), min(b - rect[1], img.shape[0])
@@ -485,9 +487,11 @@ class Screen:
                 img[t:b, l:r] = 88
         return img
 
-    def _part(self, rect: desktop.Rect) -> tuple[np.ndarray, desktop.Rect]:
+    def _part(self, rect: desktop.Rect | None) -> tuple[np.ndarray, desktop.Rect]:
         """A Mac copies the whole screen slowly, so only this part of it is asked for."""
         x, y, wd, h = desktop.virtual_screen()
+        if not rect or len(rect) < 4:
+            rect = (x, y, x + wd, y + h)
         l, t, r, b = max(rect[0], x), max(rect[1], y), min(rect[2], x + wd), min(rect[3], y + h)
         if r - l < 2 or b - t < 2:
             l, t, r, b = x, y, x + wd, y + h

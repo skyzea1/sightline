@@ -39,8 +39,36 @@ MK_RBUTTON = 0x0002
 MK_MBUTTON = 0x0010
 VK_RETURN = 0x0D
 VK_TAB = 0x09
+EM_SETSEL = 0x00B1
+WM_APPCOMMAND = 0x0319
+APPCOMMAND_BROWSER_BACKWARD = 1 << 16
+APPCOMMAND_BROWSER_FORWARD = 2 << 16
+GA_ROOT = 2
+
+VK_BACK = 0x08
+VK_ESCAPE = 0x1B
+VK_SPACE = 0x20
+VK_PRIOR = 0x21
+VK_NEXT = 0x22
 VK_END = 0x23
 VK_HOME = 0x24
+VK_LEFT = 0x25
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+VK_DELETE = 0x2E
+
+_BG_VK_MAP = {
+    "esc": VK_ESCAPE, "escape": VK_ESCAPE,
+    "enter": VK_RETURN, "return": VK_RETURN,
+    "tab": VK_TAB, "space": VK_SPACE,
+    "backspace": VK_BACK, "back": VK_BACK,
+    "delete": VK_DELETE, "del": VK_DELETE,
+    "home": VK_HOME, "end": VK_END,
+    "pageup": VK_PRIOR, "pgup": VK_PRIOR,
+    "pagedown": VK_NEXT, "pgdn": VK_NEXT,
+    "left": VK_LEFT, "up": VK_UP, "right": VK_RIGHT, "down": VK_DOWN,
+}
 
 
 def makelparam(x: int, y: int) -> int:
@@ -95,6 +123,12 @@ if sys.platform == "win32":
     _user32.ChildWindowFromPointEx.restype = wintypes.HWND
     _user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     _user32.PostMessageW.restype = wintypes.BOOL
+    _user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    _user32.WindowFromPoint.restype = wintypes.HWND
+    _user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    _user32.GetAncestor.restype = wintypes.HWND
+    _user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    _user32.GetWindowThreadProcessId.restype = wintypes.DWORD
 
     _gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
     _gdi32.CreateCompatibleDC.restype = wintypes.HDC
@@ -232,6 +266,8 @@ if sys.platform == "win32":
             _user32.PostMessageW(target, WM_MOUSEMOVE, 0, lp)
             _user32.PostMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, lp)
             _user32.PostMessageW(target, WM_LBUTTONUP, 0, lp)
+            if not text.endswith("\n"):
+                _user32.PostMessageW(target, EM_SETSEL, 0, -1)
         ok = True
         for ch in text:
             if ch == "\n":
@@ -288,6 +324,61 @@ if sys.platform == "win32":
             time.sleep(0.012)
         ok &= bool(_user32.PostMessageW(target, WM_LBUTTONUP, 0, makelparam(cx2, cy2)))
         return ok
+    def post_key(root_hwnd: int, combo: str) -> bool:
+        """Send a background key or supported chord via PostMessageW (zero foreground focus stealing)."""
+        if not root_hwnd or is_minimized(root_hwnd):
+            return False
+        norm_c = (combo or "").strip().lower().replace(" ", "")
+        if not norm_c:
+            return False
+        if norm_c in ("alt+left", "browser_back"):
+            return bool(_user32.PostMessageW(root_hwnd, WM_APPCOMMAND, root_hwnd, APPCOMMAND_BROWSER_BACKWARD))
+        if norm_c in ("alt+right", "browser_forward"):
+            return bool(_user32.PostMessageW(root_hwnd, WM_APPCOMMAND, root_hwnd, APPCOMMAND_BROWSER_FORWARD))
+        if norm_c == "ctrl+a":
+            return bool(_user32.PostMessageW(root_hwnd, EM_SETSEL, 0, -1))
+        if "+" in norm_c:
+            return False
+        vk = _BG_VK_MAP.get(norm_c)
+        if vk is None and len(norm_c) == 1 and norm_c.isalnum():
+            vk = ord(norm_c.upper())
+        if vk is None:
+            return False
+        ok = bool(_user32.PostMessageW(root_hwnd, WM_KEYDOWN, vk, 0))
+        ok &= bool(_user32.PostMessageW(root_hwnd, WM_KEYUP, vk, 0))
+        return ok
+
+    def root_window_at(screen_x: int, screen_y: int) -> int:
+        """Return the top-level root HWND visible at (screen_x, screen_y)."""
+        hit = _user32.WindowFromPoint(wintypes.POINT(int(screen_x), int(screen_y)))
+        if not hit:
+            return 0
+        root = _user32.GetAncestor(hit, GA_ROOT)
+        return int(root or hit)
+
+    def is_point_occluded(pinned_hwnd: int, screen_x: int, screen_y: int, own_pids: set[int] | None = None) -> bool:
+        """True when (screen_x, screen_y) is covered by a different app window on top of pinned_hwnd."""
+        if not pinned_hwnd:
+            return False
+        top = root_window_at(screen_x, screen_y)
+        if not top or top == int(pinned_hwnd):
+            return False
+        if own_pids:
+            pid = wintypes.DWORD(0)
+            _user32.GetWindowThreadProcessId(top, ctypes.byref(pid))
+            if int(pid.value) in own_pids:
+                return False
+        return True
+
+    def is_window_occluded(pinned_hwnd: int, rect: tuple[int, int, int, int], own_pids: set[int] | None = None) -> bool:
+        """True when the pinned window's center and corners are covered by another app in front."""
+        l, t, r, b = rect
+        if r - l < 20 or b - t < 20:
+            return True
+        mx, my = (l + r) // 2, (t + b) // 2
+        pts = ((mx, my), (l + 16, t + 16), (r - 16, t + 16), (l + 16, b - 16), (r - 16, b - 16))
+        covered = sum(1 for px, py in pts if is_point_occluded(pinned_hwnd, px, py, own_pids))
+        return covered >= 4
 else:
     def is_minimized(hwnd: int) -> bool:
         return False
@@ -317,4 +408,16 @@ else:
         return False
 
     def post_drag(root_hwnd: int, x1: int, y1: int, x2: int, y2: int, steps: int = 8) -> bool:
+        return False
+
+    def post_key(root_hwnd: int, combo: str) -> bool:
+        return False
+
+    def root_window_at(screen_x: int, screen_y: int) -> int:
+        return 0
+
+    def is_point_occluded(pinned_hwnd: int, screen_x: int, screen_y: int, own_pids: set[int] | None = None) -> bool:
+        return False
+
+    def is_window_occluded(pinned_hwnd: int, rect: tuple[int, int, int, int], own_pids: set[int] | None = None) -> bool:
         return False

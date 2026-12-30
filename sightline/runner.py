@@ -325,6 +325,7 @@ class Runner(Reflex):
         self._command_ok = False         # the user just approved the command that Enter would run
         self._front_pid = 0              # whose window was in front after the last action
         self._pinned_hwnd = 0            # target window pinned at task start for background multitasking
+        self._last_type_target = None    # remember last #id typed into so bare type '...' targets the field, not root doc
         self.pinned_tab = ""             # active browser TabItem name when pinned
         self.on_needs_focus = None       # optional callback(str) when Strict Dual Cursor hits a stubborn app
         self.watch = Watch(eyes, hands.sleep)    # notices what comes up by itself
@@ -400,7 +401,7 @@ class Runner(Reflex):
             return True
         if action.verb == "open" and re.match(r"^https?://|^[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|ai|in|co|gov|edu|app|uk|me|tv)(/\S*)?$", action.text.strip(), re.I):
             return True
-        if action.verb in ("scroll", "drag", "hover"):
+        if action.verb in ("scroll", "drag", "hover", "press"):
             if mode == "dual":
                 return True
             if self.pinned_hwnd and desktop.exists(self.pinned_hwnd):
@@ -1547,11 +1548,18 @@ class Runner(Reflex):
         from .models import CONFIG
         self._last_click = None
         cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        # Reuse last targeted edit field if bare `type "..."` omitted #id on the same pinned window
+        eff_target = a.target
+        if not eff_target and cursor_mode in ("dual", "keep") and self._last_type_target is not None:
+            eff_target = self._last_type_target
+        elif a.target and a.target.id is not None:
+            self._last_type_target = a.target
         # Tier 1: Background UIA ValuePattern.SetValue (zero focus stealing, zero cursor movement!)
-        bg = self._find_background(a.target) if (cursor_mode in ("dual", "keep") and a.target) else None
+        bg = self._find_background(eff_target) if (cursor_mode in ("dual", "keep") and eff_target) else None
         if cursor_mode in ("dual", "keep") and bg and bg[0].key and bg[0].role in ("edit", "combobox", "spinner") and not a.text.endswith("\n"):
             control, scene = bg
-            if reason := self.instructions.blocked_label(control.name):
+            cname = control.name or ""
+            if reason := self.instructions.blocked_label(cname):
                 raise Miss(reason)
             if not self._is_command_line(scene):
                 body = a.text.rstrip("\n")
@@ -1560,12 +1568,13 @@ class Runner(Reflex):
                     want = _flat(body)
                     after = self._scene(0.6)
                     updated = next((c for c in after.controls if c.key == control.key), None)
-                    got = _flat(updated.value) if updated else ""
+                    got = _flat(updated.value or "") if updated else ""
                     if not want or not got or want in got or self._part(got, want):
+                        confirmed = (updated.value or body) if updated else body
                         if scene.window:
-                            self.steps.field = Field(scene.window, control, control.value)
-                            self.steps.field.after = updated.value if updated else body
-                        return Result("ok", f'{control.role} "{control.name[:40]}" contains the text')
+                            self.steps.field = Field(scene.window, control, control.value or "")
+                            self.steps.field.after = confirmed
+                        return Result("ok", f'typed in background into "{cname[:40]}" (value is now "{confirmed[:60]}")')
         # Tier 2: Background Win32 PostMessageW WM_CHAR typing (zero foreground steal)
         if cursor_mode in ("dual", "keep"):
             scene_bg = bg[1] if bg else self._scene(0.8)
@@ -1576,7 +1585,8 @@ class Runner(Reflex):
                 if control_bg:
                     self._ghost(control_bg, *control_bg.center, "type")
                 if bg_win.post_type(target_hwnd, a.text, tx, ty):
-                    return Result("ok", f'typed in background into "{(control_bg.name if control_bg else scene_bg.window.title)[:40]}"')
+                    label = ((control_bg.name or "") if control_bg else ((scene_bg.window.title or "") if scene_bg.window else "")) or "window"
+                    return Result("ok", f'typed in background into "{label[:40]}" (value is now "{a.text.rstrip(chr(10))[:60]}")')
         if cursor_mode == "dual":
             if self.on_needs_focus:
                 self.on_needs_focus("Needs focus to type")
@@ -1694,10 +1704,28 @@ class Runner(Reflex):
         return bool(got) and got in want and not want.startswith(got)
 
     def do_press(self, a: Action) -> Result:
+        from .models import CONFIG
         way = {"pageup": "up", "pgup": "up", "ctrl+home": "up", "cmd+up": "up",
-               "pagedown": "down", "pgdn": "down", "ctrl+end": "down", "cmd+down": "down"}.get(re.sub(r"[\s_]", "", a.text.lower()), "")
+               "pagedown": "down", "pgdn": "down", "ctrl+end": "down", "cmd+down": "down"}.get(re.sub(r"[\s_]", "", (a.text or "").lower()), "")
         if no := self._no_scroll(way):
             return no
+        self._last_click = None
+        cursor_mode = bg_win.cursor_mode_of(CONFIG)
+        if cursor_mode in ("dual", "keep"):
+            scene_bg = self._scene(0.8)
+            target_hwnd = scene_bg.window.hwnd if scene_bg.window else self.pinned_hwnd
+            combo = (a.text or "").strip().lower()
+            if target_hwnd and scene_bg.window:
+                if self._ends_something(combo, scene_bg.focused, scene_bg.window):
+                    self._ask(f'Sightline wants to press {a.text}\nin "{(scene_bg.window.title or "?")[:80]}"',
+                              f"the user refused {a.text}", {"delete"} if re.search("delete|backspace", combo) else set())
+                sent_ok = True
+                for _ in range(max(1, a.amount)):
+                    sent_ok &= bg_win.post_key(target_hwnd, combo)
+                if sent_ok:
+                    return Result("ok", f'pressed {a.text} in background on "{(scene_bg.window.title or "")[:50]}"')
+            if cursor_mode == "dual":
+                return Result("fail", f'background_key_chord_unavailable: "{a.text}" needs focus or use a UIA click/type action instead (Dual cursor Strict mode prevented stealing your keyboard)')
         self._ready()
         self._last_click = None
         before = self.eyes.scene()

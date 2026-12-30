@@ -591,7 +591,7 @@ def describe(scene: Scene, limit: int = 300, image: bool = False, task: str = ""
             shown.add(c.name)
             places.setdefault(c.name, []).append(c.rect)
             room -= 1
-    out = [f'Window in front: "{scene.window.title[:120]}" ({scene.window.exe})']
+    out = [f'Window in front: "{(scene.window.title or "")[:120]}" ({scene.window.exe or ""})']
     others = [w.title[:50] for w in desktop.windows() if w.hwnd != scene.window.hwnd and w.cls != "Progman"][:8]
     if others:
         out.append("Other windows: " + ", ".join(f'"{t}"' for t in others))
@@ -605,10 +605,10 @@ def describe(scene: Scene, limit: int = 300, image: bool = False, task: str = ""
     beside = labels(scene.controls)
     for c in scene.controls:
         if c.id in chosen:
-            name = re.sub(r"\s+", " ", c.name)[:100]
+            name = re.sub(r"\s+", " ", c.name or "")[:100]
             line = f'#{c.id} {c.role} "{name}"' + (f' by "{re.sub(chr(34), "", beside[c.id])}"' if beside.get(c.id) else "")
             if c.value and c.value != c.name:
-                value = re.sub(r"\s+", " ", c.value)
+                value = re.sub(r"\s+", " ", c.value or "")
                 line += f' = "{value[:160]}{"..." if len(value) > 160 else ""}"'
             notes = [c.state] if c.state else []
             notes += ["greyed out"] if not c.enabled else []
@@ -1495,7 +1495,7 @@ class Agent:
         if not (self.brief and action.verb == "type" and action.text.endswith("\n")) or _ENTERS.search(self.task):
             return action
         c = self._meant(action, scene) if action.target else scene.focused
-        if c and re.search(r"search|find|address|url|command|play", c.name, re.I):
+        if c and re.search(r"search|find|address|url|command|play", c.name or "", re.I):
             return action
         return replace(action, text=action.text.rstrip("\n"), raw=re.sub(r'(?:\\n)+"$', '"', action.raw))
 
@@ -2193,7 +2193,7 @@ class Agent:
             self.shots.pop(0).data.cancel()
         did = self.out.history[-1].split("\n")[0][:120] if self.out.history else f'the user said "{self.runner.task[:100]}"'
         taken = getattr(self.eyes.screen, "captured", 0) or time.perf_counter()
-        self.shots.append(Shot(self._photos.submit(shrink, image), window, tiny, f'"{scene.window.title[:60]}", after: {did}', taken))
+        self.shots.append(Shot(self._photos.submit(shrink, image), window, tiny, f'"{((scene.window.title if scene.window else "") or "")[:60]}", after: {did}', taken))
         return repeat
 
     def _earlier(self, most: int = MAX_SHOTS) -> list[tuple[str, str]]:
@@ -2212,7 +2212,7 @@ class Agent:
         if self.live:
             self.live.pace(self.hands.sleep)
         scene, model = self.runner._scene(), self.model
-        if not scene.window:
+        if not scene.window or not scene.window.rect:
             return None
         target_hwnd = scene.window.hwnd if (self.runner.pinned_hwnd and scene.window.hwnd == self.runner.pinned_hwnd) else 0
         data, size, rect = self.eyes.screen.jpeg(scene.window.rect, hwnd=target_hwnd)
@@ -2268,7 +2268,7 @@ class Agent:
         """Remember the last screen once it has gone: until then it is the screen now."""
         if not scene.window or self._pursuing or self.runner.hurry or trainer(scene.window) or webosu.active(scene):
             return                                   # a game: scores and clocks, new at every look
-        now = scene.window.title, words_of(scene.controls)
+        now = (scene.window.title or ""), words_of(scene.controls)
         if now != self._seen_last:
             if self._seen_last[1]:
                 self._keep_page(*self._seen_last)
@@ -2369,7 +2369,7 @@ class Agent:
         if len(page) <= 300:                         # a form that goes on below the screen, not another long list
             asked += [part.split(" = ")[0].strip() for row in page for part in row.split(" | ")]
         found, nothing = self._recall.beside(asked + re.split(r"[,;?!\n]|\.\s", task), fields)
-        empty = {c.name for c in scene.controls if c.name in nothing and not c.value and re.search(r"\w+\W+\w", c.name)}
+        empty = {c.name for c in scene.controls if c.name and c.name in nothing and not c.value and re.search(r"\w+\W+\w", c.name)}
         self._puzzle = bool(empty - self._puzzled)   # it has to search for these itself, which it only does well when it thinks
         self._puzzled |= empty
         return found

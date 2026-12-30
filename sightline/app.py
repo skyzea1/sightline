@@ -1098,7 +1098,7 @@ class App:
         elif self.busy and self.timer:
             words, colour = self.timer, BLUE
         elif self.busy:
-            words, colour = 'Thinking\u2026 Esc to stop' if self.pondering else 'Working\u2026 Esc to stop', BLUE
+            words, colour = 'Thinking\u2026 Shift+Esc to stop' if self.pondering else 'Working\u2026 Shift+Esc to stop', BLUE
         elif self.want_voice and not self.ear:
             words, colour = "Starting voice\u2026", DIM
         else:
@@ -1760,7 +1760,8 @@ class App:
         c.create_line(px(4), 0, w - px(4), 0, fill="#676767")
 
         s = self.stats
-        tps = (s["tokens_out"] / (s["llm_ms"] / 1000.0)) if s["llm_ms"] > 50 and s["tokens_out"] > 0 else 0.0
+        gen_ms = (s["llm_ms"] - s["ttft_sum"]) if s["llm_ms"] > s["ttft_sum"] + 50 else s["llm_ms"]
+        tps = (s["tokens_out"] / (gen_ms / 1000.0)) if gen_ms > 50 and s["tokens_out"] > 0 else 0.0
         total_tok = s["tokens_in"] + s["tokens_out"]
         cache_pct = round(100 * s["tokens_cached"] / s["tokens_in"]) if s["tokens_in"] > 0 else 0
         ctx_pct = min(100, round(100 * s["last_in"] / s["ctx_max"])) if s["ctx_max"] > 0 else 0
@@ -1995,7 +1996,8 @@ class App:
         if kind == "perf":
             llm_s = s["llm_ms"] / 1000.0
             avg_ttft = (s["ttft_sum"] / s["ttft_n"] / 1000.0) if s["ttft_n"] else 0.0
-            tps = (s["tokens_out"] / llm_s) if llm_s > 0.05 and s["tokens_out"] > 0 else 0.0
+            gen_s = max(0.05, (s["llm_ms"] - s["ttft_sum"]) / 1000.0) if s["llm_ms"] > s["ttft_sum"] + 50 else llm_s
+            tps = (s["tokens_out"] / gen_s) if gen_s > 0.05 and s["tokens_out"] > 0 else 0.0
             rows_data = [
                 ("LLM time", f"{llm_s:.1f}s", ""),
                 ("Avg time to first token (TTFT)", f"{avg_ttft:.1f}s" if s["ttft_n"] else "--", ""),
@@ -2414,8 +2416,18 @@ class App:
                 exact.known = sentence.known       # the same words, without waiting for them or taking them
             out = self.agent.run(task, during, exact, spoken)
         except Exception as e:  # noqa: BLE001 - keep the window alive, and say what went wrong
+            import traceback
+            from . import secrets
             from .agent import Outcome
             self.agent.hands.disarm()
+            try:
+                log_dir = ROOT / "logs"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                tb = secrets.redact_text(traceback.format_exc(), [v for k, v in models.CONFIG.items() if secrets.is_secret_key(k) and v])
+                with (log_dir / "crash.log").open("a", encoding="utf-8") as cf:
+                    cf.write(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} ---\n{tb}")
+            except Exception:
+                pass
             out = Outcome("failed", f"Something broke inside Sightline: {type(e).__name__}: {e}")
         self.results.append(out)
         marks = [m.rect for m in self.agent.runner.marks if m.rect]

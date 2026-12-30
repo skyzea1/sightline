@@ -2,6 +2,22 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.8] - Multitasking Stability, Low-GPU Overlays & Background Hotkeys
+
+### Stability & Crash Fixes
+- **Eliminated `NoneType` crashes:** Null-guarded window titles, UIA control names/values, PiP windows, and bounding rects across `agent.py`, `eyes.py`, and `runner.py`.
+- **Redacted Crash Diagnostics:** Unexpected runtime exceptions now write redacted tracebacks to `%LOCALAPPDATA%\Sightline\logs\crash.log`.
+
+### Background Multitasking & Input
+- **Background `press` support (`bg_win.post_key`):** Dispatches `esc`, `enter`, `tab`, `space`, arrows, `alt+left`/`alt+right` (`WM_APPCOMMAND`), and `ctrl+a` (`EM_SETSEL`) directly to the pinned `HWND` without failing on `"another window came to the front"`.
+- **Stopped 6x-7x duplicate form typing loops:** `type #id` now reads back and confirms the new field value in the step note, `post_type` selects/replaces via `EM_SETSEL(0, -1)` instead of appending, and bare `type "..."` reuses the last targeted `#id` on the pinned window.
+- **No more accidental `Esc` stops while multitasking:** Pressing `Esc` in another app no longer cancels Sightline; use **`Shift+Esc`** when unfocused (plain `Esc` still stops immediately when Sightline is focused).
+
+### GPU Performance & UI Polish
+- **Slashed `dwm.exe` GPU spike (~40% -> ~2-3%):** Throttled Window Glow breathing repaints to ~7 fps (`0.14s`) instead of 83 fps while keeping ghost cursor glides smooth.
+- **Z-Order Occlusion Check:** Ghost cursor and Window Glow automatically hide when the target point or pinned window is covered behind another foreground app (such as TaskSlinger or Edge).
+- **Accurate Generation TPS:** Excluded network TTFT wait from output `tok/s` calculations in the telemetry bar and Session Statistics popover.
+
 ## [v2.0.7] - Cua-Style Background Dispatch, Bug Fixes & Pulsing Window Glow
 
 ### Background Multitasking Bug Fixes

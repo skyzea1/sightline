@@ -1275,3 +1275,91 @@ def test_v207_bg_scroll_drag_open_wait_and_glow(monkeypatch):
     # 7. clear_pin turns off window glow
     r.clear_pin()
     assert glow_calls[-1] == 0
+
+
+def test_v208_nonetype_resilience_bg_press_shift_esc_and_occlusion(monkeypatch):
+    """Verify v2.0.8: None-safe describe, background press, confirmed type readback, Shift+Esc unfocused stop, and occlusion."""
+    from types import SimpleNamespace
+    from sightline import agent, bg_win, hands, models, runner
+    from sightline.eyes import Control, Scene
+    from sightline.script import parse
+
+    # 1. describe() survives None title/exe/control name/value (e.g. Chrome PiP window)
+    pip_win = SimpleNamespace(hwnd=8888, title=None, cls="Chrome_WidgetWin_1", pid=55, exe=None, rect=(0, 0, 400, 225))
+    pip_ctrl = Control(id=1, role="button", name=None, value=None, rect=(10, 10, 50, 50), key=(1,), hwnd=8888)
+    monkeypatch.setattr(agent.desktop, "windows", lambda **k: [])
+    txt = agent.describe(Scene(window=pip_win, controls=[pip_ctrl], panes=[]))
+    assert "Window in front:" in txt
+
+    # 2. Background press + confirmed type readback + last-target reuse in Dual cursor (Strict) mode
+    monkeypatch.setitem(models.CONFIG, "SIGHTLINE_CURSOR_MODE", "dual")
+    win = SimpleNamespace(hwnd=5555, title="Form Autofill Demo", cls="Chrome_WidgetWin_1", pid=99, exe="chrome.exe", rect=(0, 0, 1280, 800))
+    field = Control(id=24, role="edit", name="Address Line 1:", value="", rect=(100, 200, 300, 230), key=(24,), hwnd=5555)
+    after_field = Control(id=24, role="edit", name="Address Line 1:", value="742 Evergreen Terrace", rect=(100, 200, 300, 230), key=(24,), hwnd=5555)
+    state = {"typed": False}
+    key_calls = []
+
+    class _FakeEyes:
+        def scene(self, timeout=0.6, hwnd=0):
+            return Scene(window=win, controls=[after_field if state["typed"] else field], panes=[])
+        def set_value(self, c, text):
+            state["typed"] = True
+            return True
+
+    class _FakeHands:
+        sent = 0
+        meddled = True
+        taken = True
+        target_hwnd = 0
+        on_type = None
+        def check(self): pass
+        def give_way(self): raise AssertionError("Must not yield in Strict mode")
+        def regain(self): raise AssertionError("Must not regain in Strict mode")
+        def sleep(self, s): pass
+
+    monkeypatch.setattr(runner.desktop, "exists", lambda h: h == 5555)
+    monkeypatch.setattr(runner.desktop, "foreground", lambda: 9999)
+    monkeypatch.setattr(runner.desktop, "pid_of", lambda h: 777 if h == 9999 else 99)
+    monkeypatch.setattr(bg_win, "post_key", lambda h, c: (key_calls.append((h, c)) or (c in ("esc", "ctrl+a", "alt+left"))))
+
+    r = runner.Runner(_FakeEyes(), _FakeHands())
+    r.pinned_hwnd = 5555
+    r.seen = Scene(window=win, controls=[field], panes=[])
+
+    # type #24 confirms new field value in note
+    res_t = r.run(parse('type #24 "742 Evergreen Terrace"'))
+    assert res_t.status == "ok" and 'value is now "742 Evergreen Terrace"' in res_t.note
+
+    # bare type "..." reuses last #24 instead of dumping into root document
+    res_bare = r.run(parse('type "742 Evergreen Terrace"'))
+    assert res_bare.status == "ok" and "Address Line 1:" in res_bare.note
+
+    # press esc / ctrl+a runs in background without failing on foreground TaskSlinger
+    res_p = r.run(parse("press esc"))
+    assert res_p.status == "ok" and (5555, "esc") in key_calls
+
+    # unsupported chord returns clean background_key_chord_unavailable instead of foreground error
+    res_chord = r.run(parse("press ctrl+l"))
+    assert res_chord.status == "fail" and "background_key_chord_unavailable" in res_chord.note
+
+    # 3. Unfocused plain Esc does NOT stop Sightline; Shift+Esc DOES stop Sightline
+    h = hands.Hands()
+    h.arm()
+    monkeypatch.setattr(hands.desktop, "foreground", lambda: 9999)
+    monkeypatch.setattr(hands.desktop, "pid_of", lambda _h: 777)  # not in OWN_PIDS
+    monkeypatch.setattr(hands.keys, "esc_down", lambda: True)
+    monkeypatch.setattr(hands.keys, "shift_down", lambda: False)
+    h.check()  # must NOT raise Stopped!
+
+    monkeypatch.setattr(hands.keys, "shift_down", lambda: True)
+    try:
+        h.check()
+        raise AssertionError("Expected Shift+Esc to raise Stopped")
+    except hands.Stopped as e:
+        assert "Shift+Esc" in str(e)
+
+    # 4. Z-order occlusion helper returns True when another window is on top
+    monkeypatch.setattr(bg_win, "root_window_at", lambda x, y: 9999)
+    assert bg_win.is_point_occluded(5555, 200, 200, own_pids=set()) is True
+    monkeypatch.setattr(bg_win, "root_window_at", lambda x, y: 5555)
+    assert bg_win.is_point_occluded(5555, 200, 200, own_pids=set()) is False

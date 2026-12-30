@@ -101,6 +101,7 @@ Resolve deepest child window at `(screen_x, screen_y)` via recursive `ScreenToCl
 - `post_scroll(hwnd, x, y, dx, dy)`: `WM_MOUSEWHEEL` (`WHEEL_DELTA = 120 * dy`) / `WM_MOUSEHWHEEL`.
 - `post_scroll_edge(hwnd, x, y, edge)`: `WM_VSCROLL` (`SB_TOP=6` / `SB_BOTTOM=7`) + large `WM_MOUSEWHEEL` (`±24`) + `WM_KEYDOWN`/`WM_KEYUP` (`VK_HOME=0x24` / `VK_END=0x23`).
 - `post_drag(hwnd, x1, y1, x2, y2, steps=8)`: `WM_MOUSEMOVE` -> 20 ms -> `WM_LBUTTONDOWN(MK_LBUTTON)` -> interpolated `WM_MOUSEMOVE(MK_LBUTTON)` (12 ms step) -> `WM_LBUTTONUP`.
+- `post_key(hwnd, combo)`: background `WM_KEYDOWN`/`WM_KEYUP` (`esc`, `enter`, `tab`, `space`, `arrows`, `alt+left` via `WM_APPCOMMAND`, `ctrl+a` via `EM_SETSEL(0,-1)`), returning `background_key_chord_unavailable` for foreground-only chords.
 - `post_type(hwnd, text, opt_xy)`: optional click at `opt_xy`, then `WM_KEYDOWN`/`WM_KEYUP` for `\n` (`VK_RETURN`) and `\t` (`VK_TAB`), `WM_CHAR` (`<= 0xFFFF`) / `WM_UNICHAR` (`> 0xFFFF`).
 
 #### D. Mouse Cursor Modes (`SIGHTLINE_CURSOR_MODE`)
@@ -115,7 +116,7 @@ Resolve deepest child window at `(screen_x, screen_y)` via recursive `ScreenToCl
 - Pin the newly opened/focused `HWND` immediately and trigger the **Window Glow Overlay**.
 
 #### F. System Integration
-- **Global Hotkeys:** `Ctrl+Alt+G` (toggle mic) and `Ctrl+Alt+Shift+G` (focus typing bar from anywhere) via `RegisterHotKey`.
+- **Global Hotkeys:** `Ctrl+Alt+G` (toggle mic), `Ctrl+Alt+Shift+G` (focus typing bar), and **`Shift+Esc`** to emergency-stop when unfocused (plain `Esc` only stops when Sightline's own window is focused, preventing collisions while multitasking).
 - **Single Instance:** Named Win32 mutex (`Local\SightlineSingleInstance`); launching a second instance restores/shows the existing window from tray and exits `0`.
 - **System Tray:** `Shell_NotifyIconW` with Mirage icon (`sightline/sightline.ico`), left-click toggles bar visibility, right-click menu: `Show / Hide Sightline`, `Settings`, `New chat`, `Quit Sightline`. Clicking the floating bar's `×` button **always minimizes to tray** (never exits).
 
@@ -128,7 +129,8 @@ Run a single full-virtual-screen transparent layered window (`WS_EX_LAYERED | WS
 - **Zero Idle CPU:** Sleep on an event channel when no animations/glow/marks are active; wake at 60–120 Hz (`~8–16 ms` frame tick) only while gliding, rippling, fading, or pulsing.
 
 Render these exact visual layers (strict parity with `docs/UI_GUIDELINES.md` §4–5):
-1. **Controlled Window Glow Border (`SIGHTLINE_WINDOW_GLOW`, default `On`):**
+1. **Controlled Window Glow Border (`SIGHTLINE_WINDOW_GLOW`, default `On`) & Z-Order Occlusion:**
+   - Check `WindowFromPoint` / `GetAncestor(GA_ROOT)` against `pinned_hwnd` so neither the Ghost Cursor nor the Window Glow ever renders on top of another foreground app covering the target window; throttle idle glow redraws to keep `dwm.exe` GPU < 3%.
    - Tracks `DwmGetWindowAttribute(pinned_hwnd, DWMWA_EXTENDED_FRAME_BOUNDS)` every frame; hides automatically if minimized/closed/hidden or when `ghost_done()` fires.
    - Smooth breathing sine pulse (`0.55 + 0.45 * sin(t * 2.8)`) blending **cyan (`#38BDF8`) ↔ violet (`#A78BFA`)** via 3 concentric rounded strokes (`radius = 10dp`: outer soft 6dp halo, mid 3dp glow, inner crisp 1.4dp highlight).
 2. **Single Stylized Mirage Virtual Ghost Cursor (`SIGHTLINE_GHOST_CURSOR`, default `On`):**
