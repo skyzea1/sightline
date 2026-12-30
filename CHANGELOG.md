@@ -2,6 +2,12 @@
 
 All notable changes to this fork (`skyzea1/sightline`) are documented here. Releases follow `vMAJOR.[0-9].[0-9]` versioning (see [VERSIONING.md](VERSIONING.md)).
 
+## [v2.0.5] - 2026-12-30
+
+### UI/UX Improvements
+- **Stylized Violet/Cyan Virtual Ghost Cursor (`sightline/overlay.py`):** Removed the plain white standard arrow completely and restored Sightline's single translucent glowing violet/cyan pointer anchored cleanly to the `(x, y)` click tip—unmistakably distinct from your real Windows mouse with zero double-cursor overlap.
+- **Concentric Glowing Click Ripple & Accented Pill Badge:** Restored concentric cyan/blue ripple rings at the cursor tip and upgraded the rounded `Sightline` badge to a sleek dark translucent (`rgba(20, 24, 34, 0.90)`) pill with a glowing cyan/blue accent border (`#38bdf8`).
+
 ## [v2.0.4] - 2026-12-30
 
 ### New Features

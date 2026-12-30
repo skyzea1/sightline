@@ -37,5 +37,5 @@ Option B: Short, clear explanation anyone can understand.
 
 ## 4. Virtual Ghost Cursor Standard
 
-- Render **one single, clean filled cursor** (`#F8FAFC` with `#18181B` contrast rim) — never draw a second overlapping offset cursor arrow behind it.
-- Keep the optional `"Sightline"` name tag as a smooth rounded `#242426` pill matching the rest of the app, toggleable via **Settings → Advanced & API settings → Ghost cursor name tag**.
+- Render **ONLY Sightline's stylized translucent glowing violet/cyan pointer** (never a plain white Windows arrow and never two overlapping arrows) anchored precisely at the target `(x, y)` tip so it is unmistakably distinct from the user's real white/black cursor.
+- Pair arrival with concentric glowing cyan/blue ripple rings centered at `(x, y)` and a smooth rounded dark translucent (`rgba(20, 24, 34, 0.90)` / `#141822`) pill badge with a crisp cyan/blue accent border (`#38bdf8`), toggleable via **Settings → Advanced & API settings → Ghost cursor name tag**.

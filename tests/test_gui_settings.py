@@ -1025,7 +1025,8 @@ def test_v203_ui_consistency_single_cursor_and_rounded_popups():
     root = Path(__file__).resolve().parents[1]
     ov = (root / "sightline" / "overlay.py").read_text(encoding="utf-8")
     pan = (root / "sightline" / "panel.py").read_text(encoding="utf-8")
-    assert "echo_ptr" not in ov, "Ghost cursor must render a single clean pointer, not two overlapping cursors"
+    assert "echo_ptr" not in ov and "0xF8FAFC" not in ov, "Ghost cursor must render ONLY the single stylized violet/cyan pointer (no plain white arrow or double cursor)"
+    assert "0x141822" in ov and "0x38BDF8" in ov, "Sightline badge must use dark translucent fill with cyan accent border"
     assert "c.stroke_round(pill_rect" in ov, "Sightline cursor badge must use smooth rounded pill border"
     assert "desktop.round_popup(desktop.handle(w), 0x404044, self.px(12))" in pan, "Tooltips must use native 12px rounded popup matching app design"
     assert (root / "docs" / "UI_GUIDELINES.md").exists()

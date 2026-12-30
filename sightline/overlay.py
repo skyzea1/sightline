@@ -206,44 +206,53 @@ class _Painter:
             else:
                 alpha = 1.0 if now < fade_at else max(0.0, 1.0 - (now - fade_at) / 0.28)
                 gkind, grect, glabel = g["kind"], g["rect"], g["label"]
-                accent = 0x92C7F9 if gkind == "click" else 0xA78BFA
+                accent = 0x38BDF8 if gkind == "click" else 0xA78BFA
+                body_col = 0xC084FC if gkind == "click" else 0x818CF8
+                rim_col = 0xF472B6 if gkind == "click" else 0x38BDF8
                 scale = 1.0
                 if arrived >= 0:
                     if arrived < 0.18:
                         scale = 1.0 - 0.12 * math.sin((arrived / 0.18) * math.pi)
-                    rk = arrived / 0.55
+                    rk = arrived / 0.58
                     if rk < 1.0:
-                        rfade = (1.0 - rk ** 1.5) * alpha
+                        rfade = (1.0 - rk ** 1.45) * alpha
                         if grect and grect[2] > grect[0] and grect[3] > grect[1]:
                             gh_r = min(10.0 * u, (grect[3] - grect[1]) / 2.0, (grect[2] - grect[0]) / 2.0)
-                            c.stroke_round(grect, accent, int(145 * rfade), 1.8 * u, gh_r)
-                        rad = (6 + 20 * rk) * u
-                        ring = [(gx + rad * math.cos(i / 28 * math.tau), gy + rad * math.sin(i / 28 * math.tau)) for i in range(29)]
-                        c.ink(ring, accent, 2.2 * u, 0.8 * rfade)
-                # Single clean filled cursor (zero overlapping double-arrow)
+                            c.stroke_round(grect, accent, int(165 * rfade), 1.9 * u, gh_r)
+                        # Concentric glowing cyan/blue click ripple centered at exact cursor tip (gx, gy)
+                        rad1 = (6 + 22 * rk) * u
+                        ring1 = [(gx + rad1 * math.cos(i / 28 * math.tau), gy + rad1 * math.sin(i / 28 * math.tau)) for i in range(29)]
+                        c.ink(ring1, accent, 2.3 * u, 0.85 * rfade)
+                        rad2 = (3 + 12 * rk) * u
+                        ring2 = [(gx + rad2 * math.cos(i / 24 * math.tau), gy + rad2 * math.sin(i / 24 * math.tau)) for i in range(25)]
+                        c.ink(ring2, 0x7DD3FC if gkind == "click" else 0xC4B5FD, 1.5 * u, 0.65 * rfade)
+                # Sole stylized glowing violet/cyan translucent Sightline pointer (NO default white arrow!)
                 su = u * scale
-                main_ptr = [
+                stylized_ptr = [
                     (gx, gy),
-                    (gx, gy + 19.0 * su),
-                    (gx + 5.0 * su, gy + 14.6 * su),
-                    (gx + 9.0 * su, gy + 22.0 * su),
-                    (gx + 11.8 * su, gy + 20.6 * su),
-                    (gx + 8.0 * su, gy + 13.2 * su),
-                    (gx + 14.2 * su, gy + 12.8 * su),
+                    (gx, gy + 19.5 * su),
+                    (gx + 5.2 * su, gy + 15.0 * su),
+                    (gx + 9.4 * su, gy + 22.5 * su),
+                    (gx + 12.4 * su, gy + 21.0 * su),
+                    (gx + 8.4 * su, gy + 13.5 * su),
+                    (gx + 14.8 * su, gy + 13.0 * su),
                 ]
-                c.polygon(main_ptr, 0xF8FAFC, int(248 * alpha), edge=0x18181B, edge_width=1.6 * u, edge_alpha=int(230 * alpha))
-                # Smooth rounded pill name-tag matching Sightline's #242426 dark-charcoal UI design
+                # Soft neon aura + single translucent violet/cyan glass cursor with crisp luminous rim
+                c.polygon(stylized_ptr, accent, int(45 * alpha), edge=accent, edge_width=4.4 * u, edge_alpha=int(70 * alpha))
+                c.polygon(stylized_ptr, body_col, int(185 * alpha), edge=rim_col, edge_width=1.9 * u, edge_alpha=int(245 * alpha))
+                # Sleek dark translucent rounded pill badge with glowing cyan/blue accent border
                 if glabel:
                     fsize = max(10, round(11.5 * u))
                     tw, th = c.measure(glabel, fsize, 180 * u)
-                    px_pad, py_pad = round(9 * u), round(3.5 * u)
-                    bx, by = round(gx + 14 * u), round(gy + 18 * u)
+                    px_pad, py_pad = round(10 * u), round(3.8 * u)
+                    bx, by = round(gx + 16 * u), round(gy + 20 * u)
                     bw, bh = tw + 2 * px_pad, th + 2 * py_pad
                     pill_rect = (bx, by, bx + bw, by + bh)
                     rad_p = bh / 2.0
-                    c.fill(pill_rect, 0x242426, int(240 * alpha), rad_p)
-                    c.stroke_round(pill_rect, 0x525258, int(210 * alpha), 1.2 * u, rad_p)
-                    c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xF3F4F6, alpha)
+                    c.fill(pill_rect, 0x141822, int(230 * alpha), rad_p)
+                    c.stroke_round(pill_rect, accent, int(70 * alpha), 3.6 * u, rad_p)
+                    c.stroke_round(pill_rect, accent, int(235 * alpha), 1.4 * u, rad_p)
+                    c.words(glabel, bx + px_pad, by + py_pad - round(0.5 * u), fsize, bw, 0xFFFFFF, alpha)
                 self.moving = True
         wanted = bool(self.items or self.ripple or self.trail or self.ghost)
         if wanted or self.shown:
