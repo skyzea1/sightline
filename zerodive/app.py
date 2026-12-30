@@ -113,6 +113,7 @@ class App:
         if self.mic_minutes not in self.MIC_MINUTES:
             self.mic_minutes = self.MIC_MINUTES[0]
         self.said: list[tuple[str, str]] = []      # the chat as shown: (kind, text)
+        self.chat_id: str = ""                     # persistent history file id under ROOT/chats/
         self.opened = False                        # the whole chat is shown, not just the last answer
         self.show_until = 0.0                      # when the card under the bar folds away
         self.words = self.hint = ""                # what is being said right now; what a button does
@@ -1498,8 +1499,47 @@ class App:
             self._fill()
         self.ui.put(forget)
 
+    def _save_current_chat(self) -> None:
+        try:
+            turns = [{"task": t.task, "status": t.status, "answer": t.answer, "did": list(t.did)}
+                     for t in (self.agent.chat if self.agent else [])]
+            cid = models.save_chat_history(self.chat_id, self.said, turns, dict(self.stats))
+            if cid:
+                self.chat_id = cid
+        except OSError:
+            pass
+
+    def load_saved_chat(self, chat_id: str) -> None:
+        """Restore a previously saved chat into the window and agent memory."""
+        data = models.load_chat_history(chat_id)
+        if not data:
+            return
+        self._save_current_chat()
+        self.chat_id = str(data.get("id") or chat_id)
+        self.said = [(str(k), str(t)) for k, t in (data.get("said") or [])]
+        if self.agent:
+            from .agent import Turn
+            self.agent.new_chat()
+            for item in (data.get("turns") or []):
+                if isinstance(item, dict) and item.get("task"):
+                    self.agent.chat.append(Turn(
+                        str(item.get("task", "")),
+                        str(item.get("status", "done")),
+                        str(item.get("answer", "")),
+                        [str(x) for x in (item.get("did") or [])],
+                    ))
+        saved_stats = data.get("stats") or {}
+        self.stats = {**self._fresh_stats(), **{k: saved_stats[k] for k in self._fresh_stats() if k in saved_stats}}
+        self.opened = True
+        if self._stats_visible():
+            self._draw_stats_bar()
+        self._fill()
+        self._show_status()
+
     def new_chat(self) -> None:
-        """Stop what is running, and forget the chat, the goal and the screenshots."""
+        """Stop what is running, save the current chat to history, and start a fresh chat."""
+        self._save_current_chat()
+        self.chat_id = ""
         self.interrupted = ""
         self.stops += 1
         waiting = []
@@ -2310,6 +2350,7 @@ class App:
 
         def end():
             self.busy, self.timer = False, ""
+            self.root.after(100, self._save_current_chat)
             self._reachable()
             replaced = out.answer in (NEW_WORDS, NEW_CHAT_ASKED, NO_REQUEST, NOT_MEANT)
             good = out.status == "done"
@@ -2452,6 +2493,7 @@ class App:
     def quit(self) -> None:
         if self.closing:
             return
+        self._save_current_chat()
         self.closing = True
         self.shutdown.set()
         self.stops += 1

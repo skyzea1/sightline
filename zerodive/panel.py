@@ -210,7 +210,7 @@ class Panel:
     def back(self) -> None:
         if self.page == "main":
             self.close()
-        elif self.page in ("providers", "voices", "mic", "advanced", "updates"):
+        elif self.page in ("providers", "voices", "mic", "advanced", "updates", "chat_history"):
             self.main()
         elif self.page in ("custom_key", "custom_memory", "custom_url", "prompt_settings", "local_models"):
             self.advanced()
@@ -472,6 +472,8 @@ class Panel:
             y = self._row(c, y, "speak", "Speak the answers", lambda: (app.toggle_speaker(), self.main()), "On" if app.speaker else "Off")
         y = self._row(c, y, "chat", "Hide the chat" if app.opened else "Show the chat", after(app.toggle_chat))
         y = self._row(c, y, "new", "New chat", after(app.new_chat))
+        saved_n = len(models.list_chat_history())
+        y = self._row(c, y, "history", "Chat history", self.chat_history, f"{saved_n} saved" if saved_n else "Empty", mark=NEXT)
         y = self._row(c, y, "home", "Move back to the top centre", after(app.move_home))
         y = self._row(c, y, "quit", "Close ZeroDive", app.quit)
         self._end(0, y + px(6), 680)
@@ -869,6 +871,37 @@ class Panel:
                         self.updates()
                 self.app.ui.put(fail)
         threading.Thread(target=work, daemon=True).start()
+
+    def chat_history(self, note: str = "") -> None:
+        """Browse, reopen, or clear saved chats stored locally in %LOCALAPPDATA%\ZeroDive\chats."""
+        self._begin("chat_history")
+        self.ears = False
+        head, c, px, y = self._title("Chat history"), self.body, self.px, 0
+        self.app._save_current_chat()
+        items = models.list_chat_history()
+        for idx, item in enumerate(items):
+            cid = item["id"]
+            sub = f"{item['updated']} · {item['count']} msg" if item["updated"] else f"{item['count']} msg"
+            is_cur = cid == self.app.chat_id
+            y = self._row(
+                c, y, f"ch-{idx}", item["title"],
+                lambda i=cid: (self.close(), self.app.load_saved_chat(i)),
+                under=sub, mark=TICK if is_cur else "", tip=item["title"],
+            )
+        if not items:
+            empty = c.create_text(px(14), y + px(8), anchor="nw", width=self.wide - px(28), font=self.fonts["small"], fill=FAINT,
+                                  text="No saved chats yet. Chats save automatically after each reply and when you click New chat.")
+            y = c.bbox(empty)[3] + px(10)
+        y = self._row(c, y, "ch-folder", "Open chats folder",
+                      lambda: (models.CHATS_DIR.mkdir(parents=True, exist_ok=True), desktop.open_path(str(models.CHATS_DIR))),
+                      under=str(models.CHATS_DIR))
+        if items:
+            y = self._row(c, y, "ch-clear", "Clear all chat history",
+                          lambda: (models.delete_chat_history(), self.chat_history("Cleared saved chat history.")),
+                          under="Deletes saved JSON chat files from this PC")
+        msg = note or "Click any saved chat to reopen it and continue the conversation."
+        foot = c.create_text(px(14), y + px(6), anchor="nw", width=self.wide - px(28), font=self.fonts["small"], fill=FAINT, text=msg)
+        self._end(head, c.bbox(foot)[3] + px(8), 480)
 
     def mic(self) -> None:
         """After how many quiet minutes the microphone turns itself off."""

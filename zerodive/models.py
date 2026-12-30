@@ -141,6 +141,78 @@ def load_choice(path: Path = WINDOW) -> None:
         CHOICE.update(brain)
 
 
+
+CHATS_DIR = ROOT / "chats"
+
+
+def save_chat_history(chat_id: str, said: list[tuple[str, str]], turns: list[dict], stats: dict | None = None) -> str:
+    """Persist a chat session as JSON under ROOT/chats/. Returns chat_id (or "" if empty)."""
+    user_msgs = [t for k, t in said if k == "you" and t.strip()]
+    if not user_msgs:
+        return ""
+    CHATS_DIR.mkdir(parents=True, exist_ok=True)
+    cid = chat_id or time.strftime("%Y%m%d-%H%M%S")
+    title = re.sub(r"\s+", " ", user_msgs[0]).strip()[:72]
+    payload = {
+        "id": cid,
+        "title": title,
+        "updated": time.strftime("%Y-%m-%d %H:%M"),
+        "ts": time.time(),
+        "said": [[k, t] for k, t in said[-400:]],
+        "turns": turns[-60:],
+        "stats": stats or {},
+    }
+    path = CHATS_DIR / f"{cid}.json"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    return cid
+
+
+def list_chat_history(limit: int = 50) -> list[dict]:
+    """Return saved chats newest-first with id, title, updated, count."""
+    if not CHATS_DIR.exists():
+        return []
+    out: list[dict] = []
+    for p in CHATS_DIR.glob("*.json"):
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            out.append({
+                "id": str(d.get("id") or p.stem),
+                "title": str(d.get("title") or p.stem),
+                "updated": str(d.get("updated") or ""),
+                "ts": float(d.get("ts") or p.stat().st_mtime),
+                "count": sum(1 for k, _ in (d.get("said") or []) if k == "you"),
+            })
+        except (OSError, ValueError, TypeError):
+            continue
+    out.sort(key=lambda x: x["ts"], reverse=True)
+    return out[:limit]
+
+
+def load_chat_history(chat_id: str) -> dict | None:
+    path = CHATS_DIR / f"{chat_id}.json"
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def delete_chat_history(chat_id: str = "") -> None:
+    """Delete one saved chat by id, or all saved chats when chat_id is empty."""
+    if not CHATS_DIR.exists():
+        return
+    if chat_id:
+        p = CHATS_DIR / f"{chat_id}.json"
+        if p.exists():
+            p.unlink(missing_ok=True)
+        return
+    for p in CHATS_DIR.glob("*.json"):
+        p.unlink(missing_ok=True)
+
+
 CUSTOM_PROMPT = ROOT / "custom_instructions.txt"
 SYSTEM_OVERRIDE = ROOT / "system_prompt_override.txt"
 

@@ -254,9 +254,16 @@ class PendingFrame:
         if not self.stream:
             self.worker.join(timeout=0.25)
 
+    @staticmethod
+    def _effective_foreground() -> int:
+        front = desktop.foreground()
+        if front and desktop.pid_of(front) in desktop.OWN_PIDS:
+            return next((x.hwnd for x in desktop.windows()), 0)
+        return front
+
     def in_view(self):
         hwnd = self.window.hwnd
-        return desktop.foreground() == hwnd and desktop.frame_rect(hwnd) == self.window.rect
+        return self._effective_foreground() == hwnd and desktop.frame_rect(hwnd) == self.window.rect
 
     def wait_window(self, sleep, still=0.6, most=5.0):
         """An app that starts shows a splash, a login and then its own window. Let that finish before the next look."""
@@ -294,7 +301,7 @@ class PendingFrame:
             return ""
         hwnd = self.window.hwnd
         rgb, rect = self.screen.crop(self.rect, fresh=True)
-        if rect != self.rect or desktop.foreground() != hwnd:
+        if rect != self.rect or self._effective_foreground() != hwnd:
             return "window"
         now = sample(rgb)
         if spots:

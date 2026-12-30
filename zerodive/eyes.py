@@ -229,14 +229,6 @@ def _reader(conn) -> None:
                 el = up.GetParentElement(el)
         except Exception:
             target = None
-        if target is None and hwnd and key:
-            try:
-                root = uia.ElementFromHandle(hwnd)
-                if root:
-                    cond = uia.CreatePropertyCondition(30000, list(key))
-                    target = root.FindFirst(4, cond)
-            except Exception:
-                target = None
         if target is None:
             return False
         for pid, iface, method in (
@@ -561,7 +553,7 @@ class Eyes:
         """Activate a native UIA control without moving the mouse cursor (Windows only)."""
         if MAC or not c or not c.key:
             return False
-        got = self.reader.read([], 0.8, ("invoke", c.hwnd, c.key, x, y))
+        got = self.reader.read([], 0.25, ("invoke", c.hwnd, c.key, x, y))
         return bool(got and got[0])
 
     def spot(self, c: Control) -> tuple[int, int] | None:

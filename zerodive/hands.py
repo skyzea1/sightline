@@ -64,6 +64,7 @@ class Hands:
         self.on_type = lambda: None      # the runner looks whether another window took the keyboard
         self._resting: tuple[int, int] | None = None            # where the user's pointer was before our click
         self.restore_cursor: bool = True                        # return pointer immediately after clicking
+        self._own_warp_until: float = 0.0                       # ignore cursor delta briefly after our own snap-back
         if watch_user:
             threading.Thread(target=self._watch, daemon=True).start()
 
@@ -151,6 +152,10 @@ class Hands:
     def _notice(self) -> None:
         """Call it with the lock held. The pointer is not where ZeroDive left it: the user is moving the mouse."""
         now, (x, y) = time.perf_counter(), desktop.cursor()
+        if now < self._own_warp_until:
+            self._known = x, y
+            self._drift = 0
+            return
         far = max(abs(x - self._known[0]), abs(y - self._known[1]))
         if not far:
             return
@@ -320,7 +325,9 @@ class Hands:
                 if self._resting:
                     time.sleep(0.025)    # let target app process click before snapping cursor back
                     keys.warp(*self._resting)
+                    self._own_warp_until = time.perf_counter() + 0.14
                     self._known = self._resting
+                    self._drift = 0
                     self._resting = None
                 else:
                     self._known = desktop.cursor()

@@ -443,3 +443,44 @@ def test_v110_lazy_ram_and_cursor_restore(monkeypatch):
     # 3. Hands restores cursor by default (does not strand mouse pointer after clicks)
     h = hands.Hands(watch_user=False)
     assert h.restore_cursor is True
+
+
+def test_v111_chat_history_and_effective_foreground(tmp_path, monkeypatch):
+    from zerodive import hands, live
+
+    # 1. Persistent chat history save / list / load / delete
+    monkeypatch.setattr(models, "CHATS_DIR", tmp_path / "chats")
+    assert models.list_chat_history() == []
+    cid = models.save_chat_history(
+        "20261230-120000",
+        [("you", "open youtube"), ("zerodive", "Opened YouTube.")],
+        [{"task": "open youtube", "status": "done", "answer": "Opened YouTube.", "did": ["open Edge"]}],
+        {"turns": 1, "steps": 2},
+    )
+    assert cid == "20261230-120000"
+    listed = models.list_chat_history()
+    assert len(listed) == 1 and listed[0]["title"] == "open youtube" and listed[0]["count"] == 1
+    loaded = models.load_chat_history(cid)
+    assert loaded and loaded["turns"][0]["task"] == "open youtube"
+    models.delete_chat_history(cid)
+    assert models.list_chat_history() == []
+
+    # 2. Observer._effective_foreground ignores ZeroDive's own windows (OWN_PIDS)
+    class _FakeWin:
+        def __init__(self, hwnd):
+            self.hwnd = hwnd
+
+    monkeypatch.setattr(live.desktop, "foreground", lambda: 100)
+    monkeypatch.setattr(live.desktop, "OWN_PIDS", {999})
+    monkeypatch.setattr(live.desktop, "pid_of", lambda h: 999 if h == 100 else 123)
+    monkeypatch.setattr(live.desktop, "windows", lambda: [_FakeWin(200)])
+    assert live.Observer._effective_foreground() == 200
+
+    # 3. Hands._notice ignores cursor delta during own snap-back warp grace window
+    h = hands.Hands(watch_user=False)
+    h._known = (10, 10)
+    h._own_warp_until = __import__("time").perf_counter() + 1.0
+    monkeypatch.setattr(hands.desktop, "cursor", lambda: (500, 500))
+    h._notice()
+    assert h._known == (500, 500)
+    assert h._moving_until == 0.0

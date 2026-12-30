@@ -2047,7 +2047,7 @@ class Agent:
             self.out.tokens = (self.out.tokens[0] + t.tokens_in, self.out.tokens[1] + t.tokens_out)
             if self.on_usage:
                 try:
-                    chat_chars = sum(len(x.words) + len(x.answer) for x in self.chat)
+                    chat_chars = sum(len(x.task) + len(x.answer) for x in self.chat)
                     mem_cap = int(CONFIG.get("ZERODIVE_MEMORY", "450000") or 450000)
                     ctx_max = self.model.most or mem_cap
                     self.on_usage({
