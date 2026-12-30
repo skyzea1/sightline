@@ -22,6 +22,9 @@ windows = "0.62.2"
 base64 = "0.22"
 tempfile = "3"
 anyhow = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking","json","rustls-tls","multipart","http2"] }
+sightline-secrets = { path = "crates/sightline-secrets" }
+uuid = { version = "1", features = ["v4"] }
 
 [profile.dev]
 debug = 0

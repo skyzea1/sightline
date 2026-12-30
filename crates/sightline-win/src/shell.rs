@@ -41,7 +41,9 @@ impl Drop for Shell {
 fn icon() -> Result<HICON> {
     let bytes = include_bytes!("../../../sightline/sightline.ico");
     for record in bytes[6..]
-        .as_chunks::<16>().0.iter()
+        .as_chunks::<16>()
+        .0
+        .iter()
         .take(u16::from_le_bytes([bytes[4], bytes[5]]) as usize)
     {
         if record[0] == 32 || record[0] == 16 {

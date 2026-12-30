@@ -117,7 +117,9 @@ impl Layer {
         let mut dib = Dib::new(size.cx, size.cy)?;
         for (dst, src) in dib
             .bytes()
-            .as_chunks_mut::<4>().0.iter_mut()
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
             .zip(pix.data().as_chunks::<4>().0.iter())
         {
             dst.copy_from_slice(&[src[2], src[1], src[0], src[3]]);
@@ -405,13 +407,13 @@ fn render(
             8. * u,
         )
     };
-    let mut avoid:Vec<_>=marks.iter().map(|(r,_)|*r).collect();
+    let mut avoid: Vec<_> = marks.iter().map(|(r, _)| *r).collect();
     for (b, text) in marks {
         paint(&mut p, &outline(*b), 0x38bdf8, 230, 2. * u);
         if !text.is_empty() {
-            let spot=place_label(*b,((260.*u) as i32,(24.*u) as i32),r,&avoid);
+            let spot = place_label(*b, ((260. * u) as i32, (24. * u) as i32), r, &avoid);
             avoid.push(spot);
-            label(&mut p, (spot.0-r.0,spot.1-r.1), u, 0x38bdf8, text)?;
+            label(&mut p, (spot.0 - r.0, spot.1 - r.1), u, 0x38bdf8, text)?;
         }
     }
     if let Some(anim) = visible {
@@ -527,51 +529,81 @@ fn mirage_pixels() -> Result<()> {
     assert!(GLOW_INTERVAL.as_millis() >= 250);
     Ok(())
 }
-fn overlap(a:Rect,b:Rect)->i32{
-    (a.2.min(b.2)-a.0.max(b.0)).max(0)*(a.3.min(b.3)-a.1.max(b.1)).max(0)
+fn overlap(a: Rect, b: Rect) -> i32 {
+    (a.2.min(b.2) - a.0.max(b.0)).max(0) * (a.3.min(b.3) - a.1.max(b.1)).max(0)
 }
 
-pub fn place_label(target:Rect,(w,h):Point,screen:Rect,avoid:&[Rect])->Rect{
-    let Rect(l,t,r,b)=target;
-    let (cx,cy)=target.center();
-    let mut best=(i32::MAX,i32::MAX);
-    let mut result=screen;
-    for d in [56,112,224] {
-        let candidates=[(r+d,cy-h/2),(l-d-w,cy-h/2),(cx-w/2,b+d),(cx-w/2,t-d-h),
-            (r+d,b+d),(l-d-w,b+d),(r+d,t-d-h),(l-d-w,t-d-h)];
-        for (i,(x,y)) in candidates.into_iter().enumerate(){
-            let fx=x.max(screen.0+8).min(screen.2-w-8);
-            let fy=y.max(screen.1+8).min(screen.3-h-8);
-            let spot=Rect(fx,fy,fx+w,fy+h);
-            let cost=(overlap(target,spot)+avoid.iter().map(|a|overlap(spot,*a)).sum::<i32>(),(fx-x).abs()+(fy-y).abs()+d+i as i32);
-            if cost<best {best=cost;result=spot;}
+pub fn place_label(target: Rect, (w, h): Point, screen: Rect, avoid: &[Rect]) -> Rect {
+    let Rect(l, t, r, b) = target;
+    let (cx, cy) = target.center();
+    let mut best = (i32::MAX, i32::MAX);
+    let mut result = screen;
+    for d in [56, 112, 224] {
+        let candidates = [
+            (r + d, cy - h / 2),
+            (l - d - w, cy - h / 2),
+            (cx - w / 2, b + d),
+            (cx - w / 2, t - d - h),
+            (r + d, b + d),
+            (l - d - w, b + d),
+            (r + d, t - d - h),
+            (l - d - w, t - d - h),
+        ];
+        for (i, (x, y)) in candidates.into_iter().enumerate() {
+            let fx = x.max(screen.0 + 8).min(screen.2 - w - 8);
+            let fy = y.max(screen.1 + 8).min(screen.3 - h - 8);
+            let spot = Rect(fx, fy, fx + w, fy + h);
+            let cost = (
+                overlap(target, spot) + avoid.iter().map(|a| overlap(spot, *a)).sum::<i32>(),
+                (fx - x).abs() + (fy - y).abs() + d + i as i32,
+            );
+            if cost < best {
+                best = cost;
+                result = spot;
+            }
         }
-        if best.0==0{break}
+        if best.0 == 0 {
+            break;
+        }
     }
     result
 }
 
-pub fn edge_point(r:Rect,p:Point)->Point{
-    let(x,y)=r.center();
-    let(dx,dy)=((p.0-x) as f64,(p.1-y) as f64);
-    let scale=1f64.min(r.width() as f64/2./dx.abs()).min(r.height() as f64/2./dy.abs());
-    (x+(dx*scale).round() as i32,y+(dy*scale).round() as i32)
+pub fn edge_point(r: Rect, p: Point) -> Point {
+    let (x, y) = r.center();
+    let (dx, dy) = ((p.0 - x) as f64, (p.1 - y) as f64);
+    let scale = 1f64
+        .min(r.width() as f64 / 2. / dx.abs())
+        .min(r.height() as f64 / 2. / dy.abs());
+    (
+        x + (dx * scale).round() as i32,
+        y + (dy * scale).round() as i32,
+    )
 }
 
 #[test]
-fn annotation_placement(){
-    let screen=Rect(0,0,1920,1040);
-    for r in [Rect(0,0,40,30),Rect(1880,0,1920,30),Rect(0,1000,60,1040),Rect(1850,1000,1920,1040),Rect(900,500,960,530),Rect(0,0,1920,60)]{
-        let pos=place_label(r,(300,80),screen,&[]);
-        assert_eq!(overlap(pos,r),0);
-        assert_eq!(overlap(pos,screen),300*80);
+fn annotation_placement() {
+    let screen = Rect(0, 0, 1920, 1040);
+    for r in [
+        Rect(0, 0, 40, 30),
+        Rect(1880, 0, 1920, 30),
+        Rect(0, 1000, 60, 1040),
+        Rect(1850, 1000, 1920, 1040),
+        Rect(900, 500, 960, 530),
+        Rect(0, 0, 1920, 60),
+    ] {
+        let pos = place_label(r, (300, 80), screen, &[]);
+        assert_eq!(overlap(pos, r), 0);
+        assert_eq!(overlap(pos, screen), 300 * 80);
     }
-    let boxes:Vec<_>=(0..5).map(|i|Rect(100,100+40*i,180,130+40*i)).collect();
-    let mut taken=boxes.clone();
-    for r in boxes{
-        let pos=place_label(r,(200,50),screen,&taken);
-        assert!(taken.iter().all(|b|overlap(pos,*b)==0));
+    let boxes: Vec<_> = (0..5)
+        .map(|i| Rect(100, 100 + 40 * i, 180, 130 + 40 * i))
+        .collect();
+    let mut taken = boxes.clone();
+    for r in boxes {
+        let pos = place_label(r, (200, 50), screen, &taken);
+        assert!(taken.iter().all(|b| overlap(pos, *b) == 0));
         taken.push(pos);
     }
-    assert_eq!(edge_point(Rect(100,100,200,140),(400,120)),(200,120));
+    assert_eq!(edge_point(Rect(100, 100, 200, 140), (400, 120)), (200, 120));
 }
