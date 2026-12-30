@@ -22,7 +22,11 @@ import httpx
 if TYPE_CHECKING:
     from .codex import Client as CodexClient
 
-ROOT = Path(__file__).resolve().parents[1]
+FROZEN = bool(getattr(sys, "frozen", False))
+BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1])) if FROZEN else Path(__file__).resolve().parents[1]
+ROOT = (Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "ZeroDive") if FROZEN else BUNDLE
+if FROZEN:
+    ROOT.mkdir(parents=True, exist_ok=True)
 ENV = ROOT / ".env"
 WINDOW = ROOT / "window.json"       # holds what was chosen in the window, under "brain"
 SETTINGS = ROOT / ".zerodive.json"  # what `calibrate` learned about each model; no secrets
@@ -139,8 +143,24 @@ def save_env(name: str, value: str) -> None:
         rows[at[-1]] = f"{name}={value}"
     else:
         rows.append(f"{name}={value}")
+    ENV.parent.mkdir(parents=True, exist_ok=True)
     ENV.write_text("\n".join(rows) + "\n", encoding="utf-8")
     CONFIG[name] = value
+    if name == "ZERODIVE_USE_SYSTEM_KEYS" and value == "1":
+        for p in (*PROVIDERS.values(), *SPEECH_ONLY.values()):
+            if p.key and os.environ.get(p.key):
+                CONFIG.setdefault(p.key, os.environ[p.key])
+
+
+def unset_env(name: str) -> None:
+    """Remove one setting from .env and CONFIG."""
+    if ENV.exists():
+        rows = [row for row in ENV.read_text(encoding="utf-8-sig").splitlines() if row.strip().partition("=")[0].strip() != name]
+        ENV.write_text(("\n".join(rows) + "\n") if rows else "", encoding="utf-8")
+    CONFIG.pop(name, None)
+    if name == "ZERODIVE_USE_SYSTEM_KEYS":
+        CONFIG.clear()
+        load_env()
 
 
 def load_env(path: Path = ENV) -> None:

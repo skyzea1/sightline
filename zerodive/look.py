@@ -8,9 +8,9 @@ from .system import MAC
 FONT = ".AppleSystemUIFont" if MAC else "Segoe UI"
 SIGNS = "Segoe Fluent Icons"
 MIC, SOUND, SOUND_OFF, CLOSE, SHIELD, STOP = "\ue720", "\ue767", "\ue74f", "\ue8bb", "\uea18", "\ue71a"
-BACK, NEXT, TICK, KEY = "\ue76b", "\ue76c", "\ue73e", "\ue8d7"
+BACK, NEXT, TICK, KEY, GEAR = "\ue76b", "\ue76c", "\ue73e", "\ue8d7", "\ue713"
 _APPLE = {MIC: "mic", SOUND: "speaker.wave.2", SOUND_OFF: "speaker.slash", CLOSE: "xmark", SHIELD: "checkmark.shield", STOP: "stop",
-          BACK: "chevron.left", NEXT: "chevron.right", TICK: "checkmark", KEY: "key"}
+          BACK: "chevron.left", NEXT: "chevron.right", TICK: "checkmark", KEY: "key", GEAR: "gearshape"}
 _drawn: dict = {}                    # Tk forgets a picture that nobody holds
 
 

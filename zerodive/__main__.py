@@ -78,8 +78,11 @@ def main() -> int:
     p.add_argument("-m", "--model", default="", help="provider or provider:model, for example deepseek or openrouter:openai/gpt-6-luna")
     p.add_argument("--terminal", action="store_true", help="chat here instead of in the ZeroDive window")
     p.add_argument("--no-voice", action="store_true", help="window without microphone and speech")
+    p.add_argument("--self-test", default="", help="verify bundled assets/imports and write result to path")
     args = p.parse_args()
     load_env()
+    if args.self_test:
+        return _self_test(args.self_test)
     task = " ".join(args.task)
     if not task and not args.terminal:
         from .app import start
@@ -121,6 +124,32 @@ def main() -> int:
     finally:
         eyes.close()
         overlay.close()
+
+
+def _mp_ping(q) -> None:
+    q.put("pong")
+
+
+def _self_test(out_path: str) -> int:
+    import multiprocessing as mp
+    from pathlib import Path
+    from .models import BUNDLE, ROOT
+    import cv2, httpx, numpy, onnxruntime, PIL, sounddevice, tkinter, websockets  # noqa: F401
+    vad = BUNDLE / "zerodive" / "silero_vad_v6.onnx"
+    ico = BUNDLE / "zerodive" / "zerodive.ico"
+    skills = list((BUNDLE / "skills").glob("*.game.json"))
+    assert vad.exists(), f"missing {vad}"
+    assert ico.exists(), f"missing {ico}"
+    assert len(skills) >= 10, f"missing skills in {BUNDLE / 'skills'}"
+    ctx = mp.get_context("spawn")
+    q = ctx.Queue()
+    proc = ctx.Process(target=_mp_ping, args=(q,))
+    proc.start()
+    got = q.get(timeout=15)
+    proc.join(timeout=10)
+    assert got == "pong", f"mp ping failed: {got!r}"
+    Path(out_path).write_text(f"OK frozen={getattr(sys, 'frozen', False)} root={ROOT} skills={len(skills)}\n", encoding="utf-8")
+    return 0
 
 
 if __name__ == "__main__":

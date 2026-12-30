@@ -136,7 +136,7 @@ class Panel:
             here[2]()
             if self.shown and self.page == page:       # a switch: say what it is now
                 self.app._announce(self._words())
-        elif page in ("models", "key"):
+        elif page in ("models", "key", "custom_key"):
             self._entered()
         return "break"
 
@@ -149,8 +149,10 @@ class Panel:
     def back(self) -> None:
         if self.page == "main":
             self.close()
-        elif self.page in ("providers", "voices", "mic"):
+        elif self.page in ("providers", "voices", "mic", "advanced"):
             self.main()
+        elif self.page == "custom_key":
+            self.advanced()
         else:
             self.providers(self.ears)
 
@@ -216,9 +218,9 @@ class Panel:
         return self.art[look]
 
     def _begin(self, page: str) -> None:
-        if page != self.page or page in ("models", "key"):
+        if page != self.page or page in ("models", "key", "custom_key"):
             self.fresh, self.heading, self.about = True, "", ""
-            if page in ("models", "key"):
+            if page in ("models", "key", "custom_key"):
                 self.at.pop(page, None)
         self.page = page
         self.turn += 1
@@ -344,6 +346,7 @@ class Panel:
         y = self._row(c, y, "mic", "Turn the mic off when quiet", self.mic, self._minutes(app.mic_minutes), mark=NEXT)
         y = self._row(c, y, "subtitles", "Subtitles when I ask something", lambda: (app.toggle_subtitles(), self.main()), "On" if app.subtitles else "Off")
         y = self._row(c, y, "reader", "Screen reader support", lambda: (app.toggle_screen_reader(), self.main()), "On" if app.screen_reader else "Off")
+        y = self._row(c, y, "advanced", "Advanced & API settings", self.advanced, mark=NEXT)
         if self.keys:                       # with the mouse, these are the buttons on the bar
             y = self._row(c, y, "listen", "Microphone", lambda: (app.toggle_mic(), self.main()), "On" if app.ear and app.ear.on else "Off")
             y = self._row(c, y, "speak", "Speak the answers", lambda: (app.toggle_speaker(), self.main()), "On" if app.speaker else "Off")
@@ -372,6 +375,68 @@ class Panel:
     @staticmethod
     def _minutes(n: int) -> str:
         return f"{n} min" if n else "Never"
+
+    def _cycle_env(self, key: str, values: tuple[str, ...], default: str) -> None:
+        now = CONFIG.get(key, default)
+        nxt = values[(values.index(now) + 1) % len(values)] if now in values else values[0]
+        if nxt == default:
+            models.unset_env(key)
+        else:
+            models.save_env(key, nxt)
+        if key == "ZERODIVE_VISION" and self.app.model:
+            p = provider_of(self.app.model.provider)
+            self.app.model.vision = p.vision and nxt != "never"
+        self.advanced()
+
+    def _toggle_env(self, key: str) -> None:
+        if CONFIG.get(key) == "1":
+            models.unset_env(key)
+        else:
+            models.save_env(key, "1")
+        self.advanced()
+
+    def advanced(self) -> None:
+        """All .env options editable in the GUI without touching files."""
+        self._begin("advanced")
+        self.ears = False
+        head, c, px, y = self._title("Advanced & API settings"), self.body, self.px, 0
+        vision_labels = {"auto": "When needed", "always": "Always", "never": "Never"}
+        prompt_labels = {"auto": "Auto", "short": "Short", "full": "Full"}
+        mem_labels = {"450000": "450k tokens", "200000": "200k tokens", "100000": "100k tokens"}
+        vis = CONFIG.get("ZERODIVE_VISION", "auto")
+        prm = CONFIG.get("ZERODIVE_PROMPT", "auto")
+        mem = CONFIG.get("ZERODIVE_MEMORY", "450000")
+        y = self._row(c, y, "adv-vision", "Vision screenshots", lambda: self._cycle_env("ZERODIVE_VISION", ("auto", "always", "never"), "auto"), vision_labels.get(vis, vis))
+        y = self._row(c, y, "adv-prompt", "Instruction prompt", lambda: self._cycle_env("ZERODIVE_PROMPT", ("auto", "short", "full"), "auto"), prompt_labels.get(prm, prm))
+        y = self._row(c, y, "adv-memory", "Chat memory", lambda: self._cycle_env("ZERODIVE_MEMORY", ("450000", "200000", "100000"), "450000"), mem_labels.get(mem, mem))
+        y = self._row(c, y, "adv-backups", "Free fallback models", lambda: self._toggle_env("ZERODIVE_BACKUPS"), "On" if CONFIG.get("ZERODIVE_BACKUPS") == "1" else "Off")
+        y = self._row(c, y, "adv-adaptive", "Adaptive vision FPS", lambda: self._toggle_env("ZERODIVE_ADAPTIVE_FPS"), "On" if CONFIG.get("ZERODIVE_ADAPTIVE_FPS") == "1" else "Off")
+        y = self._row(c, y, "adv-idle", "Idle screen sampling", lambda: self._toggle_env("ZERODIVE_IDLE_FPS"), "On" if CONFIG.get("ZERODIVE_IDLE_FPS") == "1" else "Off")
+        y = self._row(c, y, "adv-syskeys", f"Use {PC} system keys", lambda: self._toggle_env("ZERODIVE_USE_SYSTEM_KEYS"), "On" if CONFIG.get("ZERODIVE_USE_SYSTEM_KEYS") == "1" else "Off")
+        y = self._row(c, y, "adv-custom-key", "Custom endpoint API key", self.custom_key, "Saved" if CONFIG.get("ZERODIVE_API_KEY") else "Not set", mark=NEXT)
+        y = self._row(c, y, "adv-folder", "Open data folder", lambda: desktop.open_path(str(models.ROOT)), under=str(models.ROOT))
+        self._end(head, y, 520)
+
+    def custom_key(self, problem: str = "") -> None:
+        """Set or clear ZERODIVE_API_KEY for a custom OpenAI-compatible address."""
+        self.wants = "ZERODIVE_API_KEY"
+        self._begin("custom_key")
+        y = self._title("Custom endpoint API key")
+        self.field.configure(show="\u2022")
+        self.about = words = problem or "Optional Bearer token sent to your custom address. Leave empty and click Clear to remove it."
+        self.heading += ". Paste your custom API key, then press Enter"
+        y = self._input(y, "Paste custom API key")
+        item = self.body.create_text(self.px(14), self.px(8), anchor="nw", width=self.wide - self.px(28), text=words, font=self.fonts["small"], fill=BAD if problem else FAINT)
+        y2 = self.body.bbox(item)[3] + self.px(10)
+        w, h = self.wide - self.px(8), self.px(34)
+        usual, bright = self._on(w, h, h // 2, BLUE, BG), self._on(w, h, h // 2, "#b4d9fb", BG)
+        plate = self.body.create_image(self.px(4), y2, anchor="nw", image=usual, tags="save")
+        self.body.create_text(self.wide / 2, y2 + h / 2, text="Save", fill=DARK, font=self.fonts["bold"], tags="save")
+        self._press(self.body, "save", self._entered, (plate, usual, bright), "Save")
+        y3 = y2 + h + self.px(6)
+        if CONFIG.get("ZERODIVE_API_KEY"):
+            y3 = self._row(self.body, y3, "clear-custom-key", "Clear saved key", lambda: (models.unset_env("ZERODIVE_API_KEY"), self.advanced()))
+        self._end(y, y3 + self.px(4))
 
     def mic(self) -> None:
         """After how many quiet minutes the microphone turns itself off."""
@@ -448,8 +513,8 @@ class Panel:
         self._begin("key")
         y = self._title(TITLES[provider])
         self.field.configure(show="" if custom else "\u2022")
-        self.about = words = problem or ("The address of any service that speaks the OpenAI format. If it needs a key, put ZERODIVE_API_KEY in the .env file."
-                                         if custom else f"Make one on your {TITLES[provider]} account page. It is saved in ZeroDive\u2019s .env file on this {PC} and sent only to {TITLES[provider]}.")
+        self.about = words = problem or ("The address of any service that speaks the OpenAI format. If it also needs a key, set it under Advanced \u2192 Custom endpoint API key."
+                                         if custom else f"Make one on your {TITLES[provider]} account page. It is saved locally on this {PC} and sent only to {TITLES[provider]}.")
         self.heading += ". Type the address, then press Enter" if custom else ". Paste your API key, then press Enter"
         y = self._input(y, "https://\u2026/v1" if custom else "Paste your API key")
         item = self.body.create_text(self.px(14), self.px(8), anchor="nw", width=self.wide - self.px(28), text=words, font=self.fonts["small"], fill=BAD if problem else FAINT)
@@ -552,6 +617,15 @@ class Panel:
             first = next((o for o in known if words.lower() in (o.id.lower(), o.title.lower())), None)
             if words and (first or not known):
                 self.choose(first or Offer(words, words.rpartition("/")[2]))
+        elif self.page == "custom_key":
+            if not words:
+                return self.custom_key("Paste a key first, or use Clear saved key.")
+            try:
+                models.save_env("ZERODIVE_API_KEY", words)
+            except (ValueError, OSError) as e:
+                return self.custom_key(f"That could not be saved: {e}.")
+            self.offers.pop((False, "custom"), None)
+            self.advanced()
         elif self.page == "key" and words:
             if self.wants == "ZERODIVE_BASE_URL" and not words.startswith(("http://", "https://")):
                 return self.key(self.provider, f"The address has to start with https:// (or http:// on this {PC}).")

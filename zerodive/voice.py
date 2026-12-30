@@ -28,7 +28,7 @@ import numpy as np
 
 from .allow import grants
 from . import natural
-from .models import CONFIG, EARS, PC_EARS, ROOT, _reason, address, can_hear, listens_live
+from .models import BUNDLE, CONFIG, EARS, PC_EARS, ROOT, _reason, address, can_hear, listens_live
 
 RATE, BLOCK = 16000, 512         # 32 ms per block
 PHANTOMS = {"thank you", "thanks", "thanks for watching", "thank you for watching", "you", "bye", "bye bye"}
@@ -167,7 +167,10 @@ class SpeechGate:
         options = ort.SessionOptions()
         options.inter_op_num_threads = options.intra_op_num_threads = 1
         options.log_severity_level = 4
-        self.net = ort.InferenceSession(str(Path(__file__).with_name("silero_vad_v6.onnx")), sess_options=options, providers=["CPUExecutionProvider"])
+        vad = Path(__file__).with_name("silero_vad_v6.onnx")
+        if not vad.exists():
+            vad = BUNDLE / "zerodive" / "silero_vad_v6.onnx"
+        self.net = ort.InferenceSession(str(vad), sess_options=options, providers=["CPUExecutionProvider"])
         self.reset()
 
     def reset(self) -> None:

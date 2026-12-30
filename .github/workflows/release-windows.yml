@@ -1,0 +1,95 @@
+name: Build & Release Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies and PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Run unit tests for GUI settings and models
+        shell: pwsh
+        run: |
+          python -m pytest -q tests/test_gui_settings.py tests/test_models.py tests/test_chat.py tests/test_permission.py
+
+      - name: Build standalone ZeroDive.exe
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean `
+            --onefile --windowed `
+            --name ZeroDive `
+            --icon zerodive/zerodive.ico `
+            --add-data "zerodive/silero_vad_v6.onnx;zerodive" `
+            --add-data "zerodive/zerodive.ico;zerodive" `
+            --add-data "skills;skills" `
+            --collect-all onnxruntime `
+            --collect-all dxcam `
+            --collect-all sounddevice `
+            --collect-all comtypes `
+            --collect-submodules zerodive `
+            --hidden-import tkinter `
+            --hidden-import PIL._tkinter_finder `
+            --hidden-import h2 `
+            --hidden-import httpx `
+            --hidden-import websockets `
+            launcher/standalone_entry.py
+
+      - name: Smoke-test frozen ZeroDive.exe
+        shell: pwsh
+        run: |
+          $out = "$env:TEMP\zerodive_selftest.txt"
+          if (Test-Path $out) { Remove-Item $out }
+          $proc = Start-Process -FilePath ".\dist\ZeroDive.exe" -ArgumentList "--self-test", $out -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "ZeroDive.exe --self-test exited with $($proc.ExitCode)" }
+          if (-not (Test-Path $out)) { throw "Self-test output file missing!" }
+          Get-Content $out
+          $hash = (Get-FileHash -Algorithm SHA256 ".\dist\ZeroDive.exe").Hash.ToLower()
+          "$hash  ZeroDive.exe" | Out-File -Encoding ascii ".\dist\SHA256SUMS.txt"
+          Get-Content ".\dist\SHA256SUMS.txt"
+          Get-Item ".\dist\ZeroDive.exe" | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $notes = @(
+            "## ZeroDive Standalone Windows App ($tag)",
+            "",
+            "- **No Python installation required** - everything is bundled inside ZeroDive.exe.",
+            "- **Integrated GUI Settings** - opens automatically on first launch (or click the gear icon / right-click the bar) to configure your AI provider, API key, custom OpenAI endpoint + key, transcription, vision mode, prompt size, memory, and system keys without editing .env.",
+            "- Settings, logs, and downloaded local speech/voice models are saved automatically under %LOCALAPPDATA%\ZeroDive."
+          ) -join "`n"
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/ZeroDive.exe dist/SHA256SUMS.txt --clobber
+          } else {
+            gh release create $tag dist/ZeroDive.exe dist/SHA256SUMS.txt --title "ZeroDive $tag (Windows Standalone)" --notes $notes
+          }

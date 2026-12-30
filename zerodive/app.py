@@ -23,9 +23,9 @@ from .eyes import Eyes
 from .hands import Hands
 from .live import ForegroundStream
 from .instructions import Instructions
-from .look import CLOSE, MIC, SHIELD, SOUND, SOUND_OFF, STOP, font, on_canvas, on_label
+from .look import CLOSE, GEAR, MIC, SHIELD, SOUND, SOUND_OFF, STOP, font, on_canvas, on_label
 from . import natural
-from .models import CHOICE, EARS, ROOT, TITLES, Model, ModelError, calibrate
+from .models import BUNDLE, CHOICE, EARS, ROOT, TITLES, Model, ModelError, calibrate
 from .overlay import Overlay
 from .panel import Panel
 from .system import MAC, PC, SYSTEM, desktop
@@ -136,6 +136,8 @@ class App:
         if problem:
             self._add("zerodive", problem)
             self._announce(problem.replace("Right-click this bar", f"Press {TYPE_KEY}, then {MENU_KEY}"))
+            if not model:
+                self.root.after(150, self.panel.open)
         threading.Thread(target=self._work, daemon=True).start()
         if voice:
             threading.Thread(target=self._load_voice, daemon=True).start()
@@ -151,7 +153,7 @@ class App:
         r.title("ZeroDive")
         if not MAC:
             with contextlib.suppress(tk.TclError):
-                r.iconbitmap(default=str(ROOT / "zerodive" / "zerodive.ico"))
+                r.iconbitmap(default=str(BUNDLE / "zerodive" / "zerodive.ico"))
         r.withdraw()
         if MAC:
             desktop.no_frame(r)
@@ -166,8 +168,11 @@ class App:
         self.back = ink.Canvas(0, 0, self.card_wide + 2 * self.margin, self.high + px(8 + 560 + 22 * MOST_LINES) + 2 * self.margin)
         r.configure(bg=BG)
         r.attributes("-topmost", True)
+        self.button_settings = self._icon(r, GEAR, self._menu)
+        self.button_settings.hint = "Settings & API keys"
+        self.button_settings.pack_configure(padx=(0, px(4)))
         self.button_sound = self._icon(r, SOUND, self.toggle_speaker)
-        self.button_sound.pack_configure(padx=(0, px(4)))
+        self.button_sound.pack_configure(padx=(0, px(2)))
         self.button_mic = tk.Canvas(r, bg=BG, width=px(26), height=px(26), highlightthickness=0, cursor="hand2")
         self.button_mic.pack(side="right", padx=(px(2), px(2)))
         self._hints(self.button_mic, self.toggle_mic)
@@ -1795,7 +1800,7 @@ def start(spec: str = "", voice: bool = True) -> int:
     try:
         model, problem = Model(spec), ""
     except ModelError as e:
-        model, problem = None, "I need an AI model first. Right-click this bar, choose a provider and paste its key." if "no API key" in str(e) else f"No AI model yet: {e}"
+        model, problem = None, "Welcome! Choose a provider and paste your API key in Settings below." if "no API key" in str(e) else f"No AI model yet: {e}"
     app = App(model, problem, voice)
     threading.Thread(target=_leave, args=(app,), daemon=True).start()
     app.root.mainloop()

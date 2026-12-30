@@ -1647,7 +1647,7 @@ class Agent:
             # The system is asked first. A screenshot is taken only when that is not enough: the model asked for one or is stuck,
             # the app reports nothing, or the user repeated the request or said it went wrong.
             why = ("asked for or stuck" if want_image else "the user was not content" if self._doubted else "the app reports nothing" if tells_nothing(scene) else
-                   "the user points at something" if self._needs_ring(scene) else "set to always" if EVERY_STEP else "")
+                   "the user points at something" if self._needs_ring(scene) else "set to always" if (CONFIG.get("ZERODIVE_VISION", "needed") == "always" or EVERY_STEP) else "")
             needed = bool(why) and (why != "set to always" or self.drawing or self._pursuing or shows_pictures(scene) or hides(scene))
             image = self._image(scene, bool(why) or bool(self.live) and not self.brief, force=want_image)       # a small model reads the list better and quicker
             if self.live and self.model.vision and scene.window:
@@ -2189,7 +2189,7 @@ class Agent:
         self._pages: list[tuple[str, str]] = []      # title and text, oldest first
         self._known: dict[str, set[str]] = {}        # the lines kept for each title
         self._seen_last = "", ""
-        self._space = self.MEMORY                    # less when the model turns out to take less
+        self._space = int(re.sub(r"\D", "", CONFIG.get("ZERODIVE_MEMORY", "")) or self.MEMORY)
         self._recall, self._dropped = Recall(), False      # all of it, also what the model no longer gets
         self._puzzle, self._puzzled = False, set()   # fields for which no line was found
         self._summary, self._compacting = "", False      # of what no longer fits
