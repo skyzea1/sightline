@@ -1,0 +1,27 @@
+[package]
+name = "sightline-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+sightline-agent.workspace = true
+sightline-types.workspace = true
+sightline-voice.workspace = true
+sightline-win.workspace = true
+sightline-net.workspace = true
+sightline-secrets.workspace = true
+sightline-updater.workspace = true
+serde_json.workspace = true
+raw-window-handle = "0.6"
+slint = { version = "=1.14.1", default-features = false, features = ["std","unstable-winit-030","renderer-software","software-renderer-systemfonts","raw-window-handle-06","compat-1-2"] }
+windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_System_ProcessStatus","Win32_System_Threading","Win32_UI_Input_KeyboardAndMouse"] }
+[build-dependencies]
+slint-build = "=1.14.1"
+winresource = "0.1"
+
+[[bin]]
+name = "sightline"
+path = "src/main.rs"

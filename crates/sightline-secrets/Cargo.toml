@@ -1,0 +1,14 @@
+[package]
+name = "sightline-secrets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+anyhow.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

@@ -26,3 +26,6 @@ shots/
 *.webm
 !docs/demo.mp4
 !docs/chimp.mp4
+
+# Rust workspace output
+/target/

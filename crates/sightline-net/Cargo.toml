@@ -1,0 +1,14 @@
+[package]
+name = "sightline-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+sightline-secrets.workspace = true
+uuid.workspace = true
+regex.workspace = true

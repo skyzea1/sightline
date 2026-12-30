@@ -1,0 +1,81 @@
+name: Rust migration
+on:
+  push:
+    branches: [feat/rust-migration]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select stable Rust for Windows x64
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          rustup component add clippy rustfmt
+      - uses: actions/cache/restore@v5
+        id: build-cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: rust-windows-x64-nodebug-${{ hashFiles('**/Cargo.toml', 'Cargo.lock') }}
+          restore-keys: rust-windows-x64-nodebug-
+      - name: Review formatting and lockfile changes
+        run: |
+          cargo fmt --all
+          python -c "import json,pathlib,subprocess; files=subprocess.check_output(['git','diff','--name-only'],text=True).splitlines(); [print('SOURCE', f, json.dumps(pathlib.Path(f).read_text(encoding='utf8'))) for f in files if f.endswith(('.rs','.lock'))]"
+      - run: cargo test --workspace
+        timeout-minutes: 25
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Smoke test native assets and CLI
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --bin sightline
+          if ($LASTEXITCODE) { throw "Could not build Sightline" }
+          $out = Join-Path $env:RUNNER_TEMP self-test.txt
+          $proc = Start-Process .\target\debug\sightline.exe -ArgumentList "--self-test", $out -Wait -PassThru
+          if ($proc.ExitCode -or !(Test-Path $out)) { throw "Self-test failed" }
+          Get-Content $out
+      - name: Inspect isolated Slint surfaces
+        if: ${{ !cancelled() }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "surfaces"
+          $p = Start-Process .\target\debug\sightline.exe -ArgumentList "--ui-test", $dir -PassThru
+          if (!$p.WaitForExit(20000)) { $p.Kill(); throw "UI startup timed out" }
+          if (Test-Path "$dir\error.log") { throw (Get-Content "$dir\error.log") }
+          if ($p.ExitCode) { throw "UI test failed" }
+          python scripts/check_slint.py $dir
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() && steps.build-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
+
+  python:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_gui_settings.py tests/test_models.py tests/test_chat.py tests/test_permission.py

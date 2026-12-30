@@ -1,11 +1,11 @@
 ; Sightline Windows Per-User Installer (Inno Setup 6)
 ; Built from source in GitHub Actions - no admin privileges required.
-; Uses fast --onedir layout so Sightline launches immediately without per-run temp extraction.
+; The native binary and notices use the same per-user installation directory.
 #ifndef AppVersion
-  #define AppVersion "2.0.6"
+  #define AppVersion "3.0.0"
 #endif
 #ifndef AppTag
-  #define AppTag "v2.0.6"
+  #define AppTag "v3.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\dist\Sightline"
@@ -31,6 +31,7 @@ UninstallDisplayName=Sightline ({#AppTag})
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
