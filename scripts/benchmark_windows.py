@@ -257,12 +257,19 @@ class BenchAgent(agent.Agent):
     pass
 
 try:
-    brain = models.Brain(f"fireworks:{model_id}")
+    spec = os.environ["SIGHTLINE_MODEL"]
+    models.CHOICE.clear()
+    models.CHOICE.update({{"model": spec, "effort": "low"}})
+    mdl = models.Model(spec, effort="low")
     ey = eyes.Eyes()
     ha = hands.Hands()
-    rn = runner.Runner(ey, ha)
-    rn.ask = lambda *a, **k: True  # auto-approve non-destructive benchmark actions
-    def on_event(kind, text):
+    def on_event(*args):
+        if len(args) >= 2:
+            kind, text = args[0], args[1]
+        elif len(args) == 1:
+            kind, text = "info", args[0]
+        else:
+            return
         if kind == "usage" and isinstance(text, dict):
             stats["tokens_in"] += int(text.get("tokens_in", 0))
             stats["tokens_cached"] += int(text.get("tokens_cached", 0))
@@ -275,11 +282,13 @@ try:
             if kind in ("step", "good", "bad"):
                 stats["steps"] += 1
             print(f"[sightline] {{kind}}: {{s}}", flush=True)
-    ag = agent.Agent(brain, rn, say=on_event)
-    ans = ag.run(prompt)
+    ag = agent.Agent(mdl, ey, ha, confirm=lambda *a, **k: True, ask=lambda *a, **k: "", show=on_event)
+    outcome = ag.run(prompt)
     elapsed = time.perf_counter() - t0
+    ok_flag = getattr(outcome, "status", "done") in ("done", "ok")
+    ans_txt = getattr(outcome, "said", None) or getattr(outcome, "answer", None) or str(outcome or "")
     out = {{
-        "ok": True, "answer": str(ans or "")[:400], "elapsed_s": round(elapsed, 2),
+        "ok": bool(ok_flag), "answer": str(ans_txt)[:400], "elapsed_s": round(elapsed, 2),
         "steps": stats["steps"], "tokens_in": stats["tokens_in"],
         "tokens_cached": stats["tokens_cached"], "tokens_out": stats["tokens_out"],
         "cache_hit_pct": round(100.0 * stats["tokens_cached"] / max(1, stats["tokens_in"]), 1),
