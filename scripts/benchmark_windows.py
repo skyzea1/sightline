@@ -90,8 +90,25 @@ def configure_buadive(api_key: str, model_id: str) -> None:
         "max_steps": 25,
         "animate_cursor": True,
         "cursor_glide_ms": 120,
-        "streaming_execution": True,
+        "dom_event_steering": True,
+        "dom_debounce_ms": 250,
         "human_override_enabled": False,
+        "streaming_execution": True,
+        "confirm_dialog_enabled": False,
+        "hotkeys": {
+            "toggle_notch": "Alt+Shift+Space",
+            "emergency_stop": "Escape",
+        },
+        "voice": {
+            "enabled": False,
+            "transcribe_dll_path": "",
+            "stt_model_path": "",
+            "vad_model_path": "",
+            "steer_word_stride": 3,
+            "vad_silence_ms": 780,
+            "n_threads": 4,
+            "use_vulkan": False,
+        },
         "byok": {
             "openai_api_key": api_key,
             "openai_base_url": FIREWORKS_BASE,
@@ -244,8 +261,8 @@ def run_sightline_task(prompt: str, api_key: str, model_id: str, timeout_s: int,
     code = f"""
 import json, os, sys, time, traceback
 sys.path.insert(0, {str(ROOT)!r})
-from sightline import models, agent, eyes, hands, runner, cache, desktop
-desktop.elevated = lambda: False  # allow running inside disposable GitHub Actions runner
+from sightline import models, agent, eyes, hands, runner, cache
+agent.desktop.elevated = lambda: False  # allow running inside disposable GitHub Actions runner
 models.CONFIG["FIREWORKS_API_KEY"] = os.environ["FIREWORKS_API_KEY"]
 models.CONFIG["SIGHTLINE_MODEL"] = os.environ["SIGHTLINE_MODEL"]
 models.CONFIG["SIGHTLINE_CURSOR_MODE"] = "dual"
