@@ -43,14 +43,13 @@ jobs:
           }
           ffmpeg -version | Select-Object -First 2
 
-      - name: Download and silently install BUADive v6.0.1
+      - name: Download BUADive v6.0.1 standalone Windows binary
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path _bench_deps | Out-Null
           $url = "https://github.com/AliSharjeell/BUADive/releases/download/v6.0.1/BUA-Dive-Setup.exe"
-          $setup = Join-Path $env:RUNNER_TEMP "BUA-Dive-Setup.exe"
-          Invoke-WebRequest -Uri $url -OutFile $setup
-          Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES" -Wait
-          Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter "buadive.exe" -ErrorAction SilentlyContinue | Select-Object -First 3 FullName
+          Invoke-WebRequest -Uri $url -OutFile "_bench_deps/buadive.exe"
+          &_bench_deps/buadive.exe --version
 
       - name: Clone SkyBench and build SkyCUA WebGames
         shell: pwsh
