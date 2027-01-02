@@ -1,0 +1,103 @@
+name: Benchmark Windows (Sightline vs BUADive)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tracks:
+        description: "Comma-separated tracks (all, or skybench,webgames,windows,realtime,humanbenchmark)"
+        required: false
+        default: "all"
+      model_id:
+        description: "Fireworks model ID (DeepSeek 1214 standard)"
+        required: false
+        default: "accounts/fireworks/models/deepseek-v4p1-flash-1214"
+      timeout_per_task_sec:
+        description: "Max seconds per task per agent"
+        required: false
+        default: "120"
+
+jobs:
+  benchmark-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Sightline
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Sightline dependencies and psutil
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt psutil
+
+      - name: Verify ffmpeg is available for MP4 screen recording
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+          ffmpeg -version | Select-Object -First 2
+
+      - name: Download and silently install BUADive v6.0.1
+        shell: pwsh
+        run: |
+          $url = "https://github.com/AliSharjeell/BUADive/releases/download/v6.0.1/BUA-Dive-Setup.exe"
+          $setup = Join-Path $env:RUNNER_TEMP "BUA-Dive-Setup.exe"
+          Invoke-WebRequest -Uri $url -OutFile $setup
+          Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES" -Wait
+          Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter "buadive.exe" -ErrorAction SilentlyContinue | Select-Object -First 3 FullName
+
+      - name: Clone SkyBench and build SkyCUA WebGames
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path _bench_deps | Out-Null
+          git clone --depth 1 https://github.com/0xtigerclaw/skybench.git _bench_deps/skybench
+          git clone --depth 1 https://github.com/convergence-ai/webgames.git _bench_deps/webgames
+          if (Test-Path "_bench_deps/webgames/webgames/package.json") {
+            Push-Location _bench_deps/webgames/webgames
+            npm ci --no-audit --no-fund
+            npm run build
+            Pop-Location
+          } elseif (Test-Path "_bench_deps/webgames/package.json") {
+            Push-Location _bench_deps/webgames
+            npm ci --no-audit --no-fund
+            npm run build
+            Pop-Location
+          }
+
+      - name: Run 5-Track Windows Benchmark with MP4 Recording
+        shell: pwsh
+        env:
+          FIREWORKS_API_KEY: ${{ secrets.FIREWORKS_API_KEY }}
+        run: |
+          $wgUrl = ""
+          $distDir = if (Test-Path "_bench_deps/webgames/webgames/dist") { "_bench_deps/webgames/webgames/dist" } elseif (Test-Path "_bench_deps/webgames/dist") { "_bench_deps/webgames/dist" } else { "" }
+          $srv = $null
+          if ($distDir) {
+            $srv = Start-Process python -ArgumentList "-m", "http.server", "4173", "--directory", $distDir -PassThru -WindowStyle Hidden
+            Start-Sleep -Seconds 2
+            $wgUrl = "http://127.0.0.1:4173/"
+          }
+          try {
+            python scripts/benchmark_windows.py `
+              --tracks "${{ inputs.tracks }}" `
+              --model "${{ inputs.model_id }}" `
+              --timeout "${{ inputs.timeout_per_task_sec }}" `
+              --skybench-dir "_bench_deps/skybench" `
+              --webgames-url "$wgUrl"
+          } finally {
+            if ($srv) { Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Upload Benchmark MP4 Recordings, Logs & Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sightline-vs-BUADive-Windows-Benchmark
+          path: benchmark_out/
+          retention-days: 14
