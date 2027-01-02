@@ -43,6 +43,7 @@ def resolve_fireworks_model(api_key: str, preferred: str) -> str:
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         ids = [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
+        print(f"[model] Fireworks /models returned {len(ids)} models; preferred_present={preferred in ids}", flush=True)
         if preferred in ids:
             return preferred
         # Find exact 1214 non-ultrafast match
@@ -262,7 +263,7 @@ def run_sightline_task(prompt: str, api_key: str, model_id: str, timeout_s: int,
 import json, os, sys, time, traceback
 sys.path.insert(0, {str(ROOT)!r})
 from sightline import models, agent, eyes, hands, runner, cache
-agent.desktop.elevated = lambda: False  # allow running inside disposable GitHub Actions runner
+agent.desktop.self_elevated = lambda: False  # allow running inside disposable GitHub Actions runner
 models.CONFIG["FIREWORKS_API_KEY"] = os.environ["FIREWORKS_API_KEY"]
 models.CONFIG["SIGHTLINE_MODEL"] = os.environ["SIGHTLINE_MODEL"]
 models.CONFIG["SIGHTLINE_CURSOR_MODE"] = "dual"
@@ -353,8 +354,12 @@ def run_buadive_task(buadive_exe: Path | None, prompt: str, model_id: str, timeo
     if not buadive_exe or not buadive_exe.exists():
         return {"ok": False, "error": "buadive.exe not installed", "elapsed_s": 0.0, "steps": 0, "tokens_in": 0, "tokens_cached": 0, "tokens_out": 0, "cache_hit_pct": 0.0, "median_ms": 0.0}
     cmd = [str(buadive_exe), "run", "--fresh", "--provider", "openai-byok", "--model", model_id, prompt]
+    env = os.environ.copy()
+    env["RUST_LOG"] = "info"
+    env["OPENAI_API_KEY"] = os.environ.get("FIREWORKS_API_KEY", "")
+    env["OPENAI_BASE_URL"] = FIREWORKS_BASE
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+        cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
     )
     mon.track_pid(proc.pid)
     timed_out = False
